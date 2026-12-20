@@ -1,0 +1,6 @@
+interface:
+  display_name: "Safe Release"
+  short_description: "GPG-signed releases, registry parity, and fresh cattle install verification"
+  default_prompt: "Use $safe-release to cut a signed release, verify registry parity, and run a fresh unpinned cattle install."
+policy:
+  allow_implicit_invocation: false

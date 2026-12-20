@@ -1,0 +1,27 @@
+{
+  "name": "milpa-stack",
+  "displayName": "milpa-stack",
+  "version": "0.1.0",
+  "description": "Language-agnostic engineering doctrine and Agent Skills stack: D3 negative controls, shift-left triage, structural ratchets, maker/auditor sealed reviews, fail-closed boundaries, enforced rule coverage, safe releases, and blind evals.",
+  "author": {
+    "name": "Rodrigo Vicente",
+    "url": "https://teamx.agency"
+  },
+  "homepage": "https://github.com/getmilpa/milpa-stack",
+  "repository": "https://github.com/getmilpa/milpa-stack",
+  "license": "Apache-2.0",
+  "category": "developer-tools",
+  "tags": [
+    "agent-skills",
+    "engineering-doctrine",
+    "verification",
+    "negative-controls",
+    "shift-left",
+    "ratchet",
+    "sealed-review",
+    "fail-closed",
+    "rule-coverage",
+    "blind-eval"
+  ],
+  "skills": "./skills/"
+}

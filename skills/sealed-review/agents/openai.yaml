@@ -1,0 +1,6 @@
+interface:
+  display_name: "Sealed Review"
+  short_description: "Freeze a local branch into a SHA-256 verified review bundle and audit it independently."
+  default_prompt: "Use $sealed-review to seal this frozen branch into a verifiable review bundle or independently audit an existing bundle."
+policy:
+  allow_implicit_invocation: false

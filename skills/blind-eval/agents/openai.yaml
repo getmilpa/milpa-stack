@@ -1,0 +1,6 @@
+interface:
+  display_name: "Blind Eval"
+  short_description: "Blind prompts, frozen external oracles, negative controls, budgets, and honest failure taxonomy"
+  default_prompt: "Use $blind-eval to design, calibrate, and execute a blind evaluation with a frozen external oracle."
+policy:
+  allow_implicit_invocation: false
