@@ -37,7 +37,7 @@ Coding agents rarely fail because they cannot write syntax. They fail because th
 | 1 | **D³ Epistemic Discipline** | Follow `Frame / Check / Control / Verdict`. Never trust a green check until a single-fault negative control proves it rejects a real failure. |
 | 2 | **Shift-Left Validation Ladder** | Run cheapest deterministic layers first. Stop parallel fan-out immediately on any reproducible P0 defect and isolate a minimal reproducer before patching. |
 | 3 | **Structural Ratchet** | Before modifying a heavy module, land a dedicated behavior-preserving cut commit so net complexity, statements, long functions, and clones stay `<= 0`. |
-| 4 | **Maker / Auditor & Sealed Review** | Separate builder from line-by-line auditor via a frozen branch, exact diff, commit log, `SHA256SUMS`, and standalone bundle verifier. Zero push or release before LGTM. |
+| 4 | **Maker / Auditor & Sealed Review** | Separate builder from line-by-line auditor via a frozen branch, exact diff, commit log, `SHA256SUMS`, and standalone bundle verifier. Zero push or release before APPROVED. |
 | 5 | **Fail-Closed Boundaries** | Shortcuts and fallbacks that cannot verify identity or scope must deny or fall back to full validation. Tests run isolated with zero collateral writes to the live tree. |
 | 6 | **Enforce or Admit It** | Every rule in `AGENTS.md` / `CLAUDE.md` declares either an executable `[gate: path#id]` or an honest `[prose: reason]`, checked in both directions. |
 | 7 | **Safe Release & Cattle Verification** | Signed commits and annotated tags, ordinary merges with head-commit guards, never `--force`/`--admin` or mutating public tags, verified on a fresh unpinned registry install. |

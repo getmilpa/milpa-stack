@@ -55,7 +55,7 @@ git --no-pager log -1 --show-signature
 ## Tag and Push Safety
 
 - Push only explicit branches (`git push -u origin feat/<slug>`) or explicit signed tags (`git push origin vX.Y.Z`) — never run broad `git push --all` or `git push --tags` that can leak scratch refs.
-- Before pushing a branch to a shared remote, ensure any required independent review has reached explicit LGTM ([`sealed-review`](../sealed-review/SKILL.md)).
+- Before pushing a branch to a shared remote, ensure any required independent review has reached explicit APPROVED ([`sealed-review`](../sealed-review/SKILL.md)).
 - Never amend or rebase commits that have already been published or reviewed under a sealed bundle; append a new signed commit instead so history stays auditable.
 
 ## Pre-Commit Checklist

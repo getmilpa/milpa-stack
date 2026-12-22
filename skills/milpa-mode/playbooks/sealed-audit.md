@@ -29,7 +29,7 @@ A maker has frozen a local branch at an exact commit SHA and delivered a sealed 
 
 ### 1. Verify Bundle Integrity and Freeze Parity
 Apply [drift-check](../../drift-check/SKILL.md) and [sealed-review](../../sealed-review/SKILL.md):
-- Verify `SHA256SUMS` against every file in the bundle (`python3 -B verify-bundle.py` or `sha256sum -c SHA256SUMS`). Any checksum mismatch is an immediate **REJECT**.
+- Verify `SHA256SUMS` against every file in the bundle (`python3 -B verify-bundle.py` or `sha256sum -c SHA256SUMS`). Any checksum mismatch is an immediate **BLOCKED**.
 - Confirm the head SHA recorded in `REVIEW.md` matches the checked-out branch `HEAD` and that `total.diff` matches `git diff --binary --full-index <merge-base>..<head>` byte-for-byte.
 - Confirm the working tree is completely clean (`git status --porcelain` empty).
 
@@ -53,7 +53,7 @@ Inspect every changed hunk across all files — never skim summaries:
 Return exactly one unambiguous verdict pinned to the frozen commit SHA and `SHA256SUMS` digest:
 
 ```text
-Verdict:   LGTM | REJECT
+Verdict:   APPROVED | CHANGES_REQUESTED | BLOCKED
 Commit:    <exact 40-char HEAD SHA>
 Bundle:    <bundle path> (SHA256SUMS verified)
 Commands:  <exact verify-bundle.py + --controls commands and exit status>
@@ -62,6 +62,7 @@ Findings:  <none, or numbered blocking defects with file:line + required fix>
 
 ## Stop Conditions & Anti-Patterns
 
-- **Instant `REJECT`** on checksum mismatch, dirty working tree, missing negative controls, fail-open security flaw, or collateral writes during tests.
-- **Never** issue conditional or "LGTM if you tweak X" verdicts — any edit invalidates the sealed SHA and requires a fresh bundle and re-audit.
+- **Instant `BLOCKED`** on checksum mismatch, dirty working tree, missing negative controls, fail-open security flaw, or collateral writes during tests.
+- **Never** issue conditional or "APPROVED if you tweak X" verdicts — any edit invalidates the sealed SHA and requires a fresh bundle and re-audit.
+- Use `CHANGES_REQUESTED` when the bundle is intact but the diff has concrete defects the Maker must fix and reseal.
 - **Never** fix the maker's code directly during an audit; preserve strict role separation ([maker-auditor](../../maker-auditor/SKILL.md)).

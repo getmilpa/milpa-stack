@@ -7,7 +7,7 @@ Ship a verified version with GPG-signed commits and annotated tags, race-safe me
 
 ## Entry Criteria
 
-Changes have passed all verification gates (and received Auditor `LGTM` via [sealed-audit.md](./sealed-audit.md) when paired) and are ready to merge, tag, and publish.
+Changes have passed all verification gates (and received Auditor `APPROVED` via [sealed-audit.md](./sealed-audit.md) when paired) and are ready to merge, tag, and publish.
 
 ## Non-Negotiable Release Guardrails
 

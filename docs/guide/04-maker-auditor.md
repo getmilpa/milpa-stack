@@ -6,7 +6,7 @@ An agent reviewing code it just wrote shares the same blind spots, stale assumpt
 
 1. **Strict role separation:** the Maker edits code, runs tests, and packages evidence; the Auditor edits nothing and reviews line-by-line against the sealed bundle.
 2. **Frozen local bundle:** the Maker freezes a local branch and commit SHA before requesting review, generating a self-contained bundle with [`scripts/seal-review.py`](../../scripts/seal-review.py).
-3. **Zero external side effects before LGTM:** no `git push`, no PR creation, no merge, and no release until the Auditor explicitly issues **LGTM** on the exact sealed SHA.
+3. **Zero external side effects before APPROVED:** no `git push`, no PR creation, no merge, and no release until the Auditor explicitly issues **APPROVED** on the exact sealed SHA.
 4. **Re-seal on every fix:** if the Auditor finds issues, the Maker fixes them on the branch, commits, generates a new sealed bundle for the new SHA, and requests re-verification.
 
 ## What Goes Inside a Sealed Review Bundle
@@ -26,7 +26,7 @@ Produced by [`sealed-review`](../../skills/sealed-review/SKILL.md) and [`scripts
 Ideal when pairing two distinct models or harnesses side by side (for example, Antigravity on the left pane and Codex on the right pane):
 
 - **Left pane (Maker):** runs `/milpa-mode` (with [Maker Pair playbook](../../skills/milpa-mode/playbooks/maker-pair.md)), implements the change, runs shift-left checks and negative controls, seals the bundle, and dispatches one self-contained audit task via `pair_send`.
-- **Right pane (Auditor):** receives the bundle path and exact SHA, runs the [Sealed Audit playbook](../../skills/milpa-mode/playbooks/sealed-audit.md), validates `SHA256SUMS`, executes the verification commands independently, audits every changed line, and replies `LGTM` or `CHANGES_REQUESTED` with exact `file:line` citations.
+- **Right pane (Auditor):** receives the bundle path and exact SHA, runs the [Sealed Audit playbook](../../skills/milpa-mode/playbooks/sealed-audit.md), validates `SHA256SUMS`, executes the verification commands independently, audits every changed line, and replies `APPROVED` or `CHANGES_REQUESTED` with exact `file:line` citations.
 
 See [Antigravity Adapter](../harness/antigravity.md) and [Codex Adapter](../harness/codex.md) for harness details.
 
@@ -57,7 +57,7 @@ Maker                          Sealed Bundle                   Auditor (Read-Onl
   |                                                            line-by-line review
   |<------------------------- CHANGES_REQUESTED (file:line) ----------|
   |-- fix + new commit + re-seal -->|                                  |
-  |<---------------------------------------- LGTM on exact SHA -------|
+  |<---------------------------------------- APPROVED on exact SHA -------|
   |-- push / PR / release --------->|                                  |
 ```
 

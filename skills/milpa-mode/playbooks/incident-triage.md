@@ -46,7 +46,7 @@ Follow [bug-fix.md](./bug-fix.md) with heightened rigor:
 
 ### 6. Write Post-Incident Evidence and Convert Lessons to Gates
 Apply [decision-ledger](../../decision-ledger/SKILL.md) and [rule-coverage](../../rule-coverage/SKILL.md):
-- Write a blameless record in `.evidence/YYYY-MM-DD-incident-<slug>.md`:
+- Write a blameless record in `.evidence/NNNN-slug.md` (for example `.evidence/0007-incident-api-timeout.md`):
 
 ```text
 Incident:     <short title> | Severity: P0/P1

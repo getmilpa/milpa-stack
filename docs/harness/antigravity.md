@@ -50,7 +50,7 @@ When running Antigravity in the left pane of a live Termita agent pair with Code
 1. Antigravity acts as **Maker**, working on a topic branch with [`maker-auditor`](../../skills/maker-auditor/SKILL.md).
 2. Before pushing or opening a PR, run [`scripts/seal-review.py`](../../scripts/seal-review.py) to freeze the local branch into `REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`.
 3. Call `pair_send` with `kind='task'`, passing the sealed bundle path, exact commit SHA, and explicit instruction to run [`sealed-audit`](../../skills/milpa-mode/playbooks/sealed-audit.md).
-4. Stop your turn without polling. Termita wakes Antigravity automatically when the reply arrives; inspect the full verdict with `pair_read` and only proceed to push/release after explicit **LGTM**.
+4. Stop your turn without polling. Termita wakes Antigravity automatically when the reply arrives; inspect the full verdict with `pair_read` and only proceed to push/release after explicit **APPROVED**.
 
 ## Sandbox & Rule Parity
 

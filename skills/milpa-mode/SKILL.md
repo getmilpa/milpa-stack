@@ -17,7 +17,7 @@ Before editing files or running expensive test suites:
 3. Keep compound workflows sequential with clean commit boundaries rather than blending unrelated edits:
    - **Loaded target module:** land [ratchet-cut](./playbooks/ratchet-cut.md) in its own commit before [feature](./playbooks/feature.md) or [bug-fix](./playbooks/bug-fix.md).
    - **High-risk or security-sensitive change:** complete implementation locally, then run [maker-pair](./playbooks/maker-pair.md) and [sealed-audit](./playbooks/sealed-audit.md) before pushing.
-   - **Shipping a release:** require `LGTM` on the frozen commit, then execute [safe-release](./playbooks/safe-release.md).
+   - **Shipping a release:** require `APPROVED` on the frozen commit, then execute [safe-release](./playbooks/safe-release.md).
    - **Unclear root cause:** start strictly read-only with [investigation](./playbooks/investigation.md) before authorizing edits.
 4. If the target repository has not initialized Milpa Stack ledgers or rule gates yet, run [milpa-setup](../milpa-setup/SKILL.md) first.
 
@@ -81,7 +81,7 @@ When work spans multiple shapes, execute playbooks in strict order with separate
 | Goal | Ordered Playbook Chain | Gate Between Stages |
 |---|---|---|
 | Fix a bug inside a complex module | [investigation.md](./playbooks/investigation.md) → [ratchet-cut.md](./playbooks/ratchet-cut.md) → [bug-fix.md](./playbooks/bug-fix.md) | Ratchet commit `Δ ≤ 0` before patching |
-| Ship a high-risk feature to a registry | [feature.md](./playbooks/feature.md) → [maker-pair.md](./playbooks/maker-pair.md) → [safe-release.md](./playbooks/safe-release.md) | Auditor `LGTM` on frozen SHA before push |
+| Ship a high-risk feature to a registry | [feature.md](./playbooks/feature.md) → [maker-pair.md](./playbooks/maker-pair.md) → [safe-release.md](./playbooks/safe-release.md) | Auditor `APPROVED` on frozen SHA before push |
 | Recover from an outage and harden CI | [incident-triage.md](./playbooks/incident-triage.md) → [repo-hygiene.md](./playbooks/repo-hygiene.md) | Live recovery + new `[gate:]` negative control |
 | Run an autonomous overnight sprint | [overnight-goal.md](./playbooks/overnight-goal.md) → [sealed-audit.md](./playbooks/sealed-audit.md) | Clean `HEAD` + sealed bundle checksum match |
 
@@ -112,6 +112,6 @@ Pause immediately and report observed evidence instead of guessing when:
 
 - **Drift blocks attribution:** the environment, lockfile, or deployed artifact does not match the claimed git commit.
 - **Controls fail to catch faults:** a single-fault mutation still passes the test suite, proving the harness is blind.
-- **Irreversible boundary reached:** pushing to a protected branch, publishing a package, deleting data, or touching external systems without explicit authorization or `LGTM`.
+- **Irreversible boundary reached:** pushing to a protected branch, publishing a package, deleting data, or touching external systems without explicit authorization or `APPROVED`.
 - **Two failed attempts at the same root cause:** halt patching, drop back to [investigation.md](./playbooks/investigation.md), and re-frame the hypothesis from live execution evidence.
 - **Ambiguous contract or security trade-off:** escalate rather than guessing fail-open defaults.

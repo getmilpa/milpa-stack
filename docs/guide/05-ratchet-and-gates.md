@@ -8,7 +8,7 @@ The [`ratchet`](../../skills/ratchet/SKILL.md) skill prevents large files and fu
 
 ### The Core Rule: Cut Before You Add
 
-Whenever you must modify a heavy module (long file, deep nesting, high statement count, or duplicated logic):
+Whenever you must modify a heavy module (file `> 300` lines, a function `> 50` lines, or cyclomatic complexity `> 10`):
 
 1. **Measure the baseline first:** record file lines, longest function, cyclomatic/cognitive complexity, and duplicate blocks using your ecosystem's standard tool (ESLint complexity, `ruff`/`radon`, `gocyclo`, `clippy`, PHPStan/PMD, or line/branch counts).
 2. **Land a dedicated `cut/` commit first:** follow the [Ratchet Cut playbook](../../skills/milpa-mode/playbooks/ratchet-cut.md) to extract cohesive helpers, collapse dead branches, or remove duplication **without changing observable behavior**.

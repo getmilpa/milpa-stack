@@ -58,7 +58,7 @@ Codex excels as the independent read-only Auditor (either standalone or on the r
 
 1. Receive a sealed bundle created by [`scripts/seal-review.py`](../../scripts/seal-review.py) along with base and head commit SHAs.
 2. Follow the [Sealed Audit playbook](../../skills/milpa-mode/playbooks/sealed-audit.md): run `python3 -B <bundle>/verify-bundle.py --controls` inside the sandbox to verify `SHA256SUMS` and hygiene controls, inspect `REVIEW.md`, run repo tests, and audit `total.diff` line-by-line.
-3. Return a crisp `LGTM` or `CHANGES_REQUESTED` verdict citing exact file paths, line numbers, raw command outputs, and unverified surfaces ([`principle-honesty`](../../skills/principle-honesty/SKILL.md)).
+3. Return a crisp `APPROVED`, `CHANGES_REQUESTED`, or `BLOCKED` verdict citing exact file paths, line numbers, raw command outputs, and unverified surfaces ([`principle-honesty`](../../skills/principle-honesty/SKILL.md)).
 
 ## Related
 
