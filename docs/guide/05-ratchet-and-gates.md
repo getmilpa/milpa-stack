@@ -54,11 +54,12 @@ Validate rule coverage locally and in CI using [`scripts/verify-rule-coverage.py
 
 ```bash
 python3 scripts/verify-rule-coverage.py --file AGENTS.md
+python3 scripts/verify-rule-coverage.py --files AGENTS.md CLAUDE.md
 ```
 
 The script verifies bidirectional coverage:
 
-1. Every rule list item after the first `##` heading ends with `[gate: path#id]` or `[prose: reason]` (tables in normative rule sections are rejected).
+1. Every rule list item and every standalone normative directive after the first `##` heading ends with `[gate: path#id]` or `[prose: reason]` (tables in normative rule sections are rejected).
 2. Every `[gate: path#id]` points to a real in-repo file declaring `# @enforces <id>` (or `//`, `/*`, `--`, `;` comment syntax).
 3. Reverse coverage: every `@enforces <id>` declared in a referenced gate file is claimed by at least one rule.
 

@@ -897,6 +897,12 @@ def _mutate_untagged_agents_rule(work: Path) -> None:
         fh.write("\n- Always write clean and maintainable code.\n")
 
 
+def _mutate_untagged_standalone_directive(work: Path) -> None:
+    agents = work / "AGENTS.md"
+    with agents.open("a", encoding="utf-8") as fh:
+        fh.write("\nContributors must run the verifier before merging.\n")
+
+
 def _mutate_agents_table_row(work: Path) -> None:
     agents = work / "AGENTS.md"
     with agents.open("a", encoding="utf-8") as fh:
@@ -958,6 +964,7 @@ def run_negative_controls(root: Path) -> int:
         ("invalid-json-manifest", _mutate_invalid_json_manifest, "[manifest-parity]"),
         ("manifest-version-drift", _mutate_manifest_version_drift, "[manifest-parity]"),
         ("untagged-agents-rule", _mutate_untagged_agents_rule, "[rule-coverage]"),
+        ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),

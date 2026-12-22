@@ -53,7 +53,7 @@ When a rule cannot yet be automated (or depends on human judgment), state it hon
 
 ### 1. Audit Existing Rules
 
-Run [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) (check `--help` for target path flags) against `AGENTS.md` / `CLAUDE.md`:
+Run [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) against `AGENTS.md`, or against several rule files with `--files AGENTS.md CLAUDE.md` (default: `AGENTS.md`):
 
 - Flags every normative rule missing a valid `[gate: path#id]` or `[prose: reason]` tag.
 - Verifies every `[gate: path#id]` resolves to an existing file on disk.
