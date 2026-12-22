@@ -37,7 +37,7 @@ Coding agents rarely fail because they cannot write syntax. They fail because th
 | 1 | **D³ Epistemic Discipline** | Follow `Frame / Check / Control / Verdict`. Never trust a green check until a single-fault negative control proves it rejects a real failure. |
 | 2 | **Shift-Left Validation Ladder** | Run cheapest deterministic layers first. Stop parallel fan-out immediately on any reproducible P0 defect and isolate a minimal reproducer before patching. |
 | 3 | **Structural Ratchet** | Before modifying a heavy module, land a dedicated behavior-preserving cut commit so net complexity, statements, long functions, and clones stay `<= 0`. |
-| 4 | **Maker / Auditor & Sealed Review** | Separate builder from line-by-line auditor via a frozen branch, exact diff, commit log, `SHA256SUMS`, and standalone bundle verifier. Zero push or release before LGTM. |
+| 4 | **Maker / Auditor & Sealed Review** | Separate builder from line-by-line auditor via a frozen branch, exact diff, commit log, `SHA256SUMS`, and standalone bundle verifier. Zero push or release before APPROVED. |
 | 5 | **Fail-Closed Boundaries** | Shortcuts and fallbacks that cannot verify identity or scope must deny or fall back to full validation. Tests run isolated with zero collateral writes to the live tree. |
 | 6 | **Enforce or Admit It** | Every rule in `AGENTS.md` / `CLAUDE.md` declares either an executable `[gate: path#id]` or an honest `[prose: reason]`, checked in both directions. |
 | 7 | **Safe Release & Cattle Verification** | Signed commits and annotated tags, ordinary merges with head-commit guards, never `--force`/`--admin` or mutating public tags, verified on a fresh unpinned registry install. |
@@ -71,7 +71,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
 
 | Skill | Purpose |
 |---|---|
-| [`sealed-review`](skills/sealed-review/SKILL.md) | Build and verify self-contained local review bundles (`total.diff`, `commits.txt`, `SHA256SUMS`, `verify-bundle.py`). |
+| [`sealed-review`](skills/sealed-review/SKILL.md) | Build and verify self-contained local review bundles (`REVIEW.md`, `diffs/`, `total.diff`, `commits.txt`, `SHA256SUMS`, `verify-bundle.py`). |
 | [`maker-auditor`](skills/maker-auditor/SKILL.md) | Coordinate strict builder/auditor separation across paired panes, subagents, or independent sessions. |
 | [`safe-release`](skills/safe-release/SKILL.md) | Execute signed releases, supply-chain parity checks, and fresh cattle-install verification from live registries. |
 | [`decision-ledger`](skills/decision-ledger/SKILL.md) | Maintain lightweight `.decisions/`, `.evidence/`, and `HANDOFF.md` records for durable engineering memory. |
@@ -98,6 +98,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
   - [scripts/verify-stack.py](scripts/verify-stack.py) — Self-verifier for manifests, skill frontmatter, Codex policy parity, Markdown links, rule coverage, leak scanning, and negative controls.
   - [scripts/verify-rule-coverage.py](scripts/verify-rule-coverage.py) — Portable `[gate: path#id]` / `[prose: reason]` rule-coverage checker for any repository's `AGENTS.md` or `CLAUDE.md`.
   - [scripts/seal-review.py](scripts/seal-review.py) — Seals a local git diff range into a checksummed review bundle with a standalone verifier.
+  - [scripts/validate-surface.py](scripts/validate-surface.py) — Enforces the `AGENTS.md` text budget, skill routing, script syntax, hook validation, and path hygiene.
 
 ---
 
@@ -107,6 +108,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
 
 ```bash
 python3 -B scripts/verify-stack.py --controls
+python3 -B scripts/validate-surface.py --controls
 ```
 
 You can also run the standalone helpers directly in any repository:

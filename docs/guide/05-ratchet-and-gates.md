@@ -8,7 +8,7 @@ The [`ratchet`](../../skills/ratchet/SKILL.md) skill prevents large files and fu
 
 ### The Core Rule: Cut Before You Add
 
-Whenever you must modify a heavy module (long file, deep nesting, high statement count, or duplicated logic):
+Whenever you must modify a heavy module (file `> 300` lines, a function `> 50` lines, or cyclomatic complexity `> 10`):
 
 1. **Measure the baseline first:** record file lines, longest function, cyclomatic/cognitive complexity, and duplicate blocks using your ecosystem's standard tool (ESLint complexity, `ruff`/`radon`, `gocyclo`, `clippy`, PHPStan/PMD, or line/branch counts).
 2. **Land a dedicated `cut/` commit first:** follow the [Ratchet Cut playbook](../../skills/milpa-mode/playbooks/ratchet-cut.md) to extract cohesive helpers, collapse dead branches, or remove duplication **without changing observable behavior**.
@@ -54,11 +54,12 @@ Validate rule coverage locally and in CI using [`scripts/verify-rule-coverage.py
 
 ```bash
 python3 scripts/verify-rule-coverage.py --file AGENTS.md
+python3 scripts/verify-rule-coverage.py --files AGENTS.md CLAUDE.md
 ```
 
 The script verifies bidirectional coverage:
 
-1. Every rule list item after the first `##` heading ends with `[gate: path#id]` or `[prose: reason]` (tables in normative rule sections are rejected).
+1. Every rule list item and every standalone normative directive after the first `##` heading ends with `[gate: path#id]` or `[prose: reason]` (tables in normative rule sections are rejected).
 2. Every `[gate: path#id]` points to a real in-repo file declaring `# @enforces <id>` (or `//`, `/*`, `--`, `;` comment syntax).
 3. Reverse coverage: every `@enforces <id>` declared in a referenced gate file is claimed by at least one rule.
 

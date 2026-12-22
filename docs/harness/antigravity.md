@@ -48,13 +48,13 @@ Always use `research` (read-only sandbox, zero network) when spawning an indepen
 When running Antigravity in the left pane of a live Termita agent pair with Codex (or another agent) in the right pane:
 
 1. Antigravity acts as **Maker**, working on a topic branch with [`maker-auditor`](../../skills/maker-auditor/SKILL.md).
-2. Before pushing or opening a PR, run [`scripts/seal-review.py`](../../scripts/seal-review.py) to freeze the local branch SHA into `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`, accompanied by `REVIEW.md`.
+2. Before pushing or opening a PR, run [`scripts/seal-review.py`](../../scripts/seal-review.py) to freeze the local branch into `REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`.
 3. Call `pair_send` with `kind='task'`, passing the sealed bundle path, exact commit SHA, and explicit instruction to run [`sealed-audit`](../../skills/milpa-mode/playbooks/sealed-audit.md).
-4. Stop your turn without polling. Termita wakes Antigravity automatically when the reply arrives; inspect the full verdict with `pair_read` and only proceed to push/release after explicit **LGTM**.
+4. Stop your turn without polling. Termita wakes Antigravity automatically when the reply arrives; inspect the full verdict with `pair_read` and only proceed to push/release after explicit **APPROVED**.
 
 ## Sandbox & Rule Parity
 
-- Run deterministic checks (`scripts/verify-stack.py`, `scripts/verify-rule-coverage.py`, unit tests) inside Antigravity's standard sandbox first.
+- Run deterministic checks (`scripts/verify-stack.py`, `scripts/verify-rule-coverage.py`, `scripts/validate-surface.py`, unit tests) inside Antigravity's standard sandbox first.
 - Request unsandboxed execution (`BypassSandbox: true`) only for the single isolated step that genuinely requires network or external signing (such as live registry parity or cattle install during [`safe-release`](../../skills/safe-release/SKILL.md)).
 - Keep project rules in `AGENTS.md` tagged with `[gate:]` / `[prose:]` and verified via [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py).
 

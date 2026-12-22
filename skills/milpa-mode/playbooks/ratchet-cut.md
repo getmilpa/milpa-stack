@@ -13,9 +13,9 @@ Triggered automatically before [feature.md](./feature.md) or [bug-fix.md](./bug-
 
 | Signal | Typical Threshold (Adjust per Repo) | Action |
 |---|---|---|
-| Oversized file | Exceeds repo ceiling (e.g., > 400–600 LOC) | Split by cohesive domain boundary |
-| Long function | Exceeds local cap (e.g., > 50–80 lines) | Extract pure helpers / flatten guards |
-| Deep nesting | Branch depth ≥ 4 or high cyclomatic score | Convert to early returns / dispatch tables |
+| Oversized file | File `> 300` lines | Split by cohesive domain boundary |
+| Long function | Function `> 50` lines | Extract pure helpers / flatten guards |
+| High complexity | Cyclomatic complexity `> 10` | Convert to early returns / dispatch tables |
 | Duplicate blocks | Repeated non-trivial branches (≥ 2 copies) | Consolidate into one tested helper |
 
 ## Ordered Steps
