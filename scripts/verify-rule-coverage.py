@@ -4,11 +4,18 @@
 Enforces the "Enforce or Admit It" law:
   1. Every list item after the first '##' heading must end with one or more
      [gate: path#id] and/or [prose: <reason>] tags.
-  2. Markdown tables are forbidden after the first '##' heading.
-  3. Every referenced gate path must stay inside --root, exist, and declare
+  2. Every standalone normative directive after the first '##' heading must
+     carry the same trailing tags. A directive is a non-list paragraph whose
+     prose (outside inline code) contains must, never, always, required,
+     forbidden, shall, do not, or don't.
+  3. Markdown tables are forbidden after the first '##' heading.
+  4. Every referenced gate path must stay inside --root, exist, and declare
      the corresponding marker.
-  4. Reverse coverage: every marker declared in a referenced gate file must be
-     claimed by at least one rule in the target file.
+  5. Reverse coverage: every marker declared in a referenced gate file must be
+     claimed by at least one rule across the files under audit.
+
+Audit one file with --file, or several with --files. With neither flag, the
+checker defaults to AGENTS.md.
 """
 
 # @enforces rule-coverage
@@ -37,6 +44,12 @@ TRAILING_PROSE_RE = re.compile(
 MARKER_DECL_RE = re.compile(
     r"(?:^|\s)(?:#|//|/\*|--|;)\s*@enforces\s+([a-z0-9][a-z0-9._-]*)\b"
 )
+INLINE_CODE_RE = re.compile(r"`[^`]*`")
+NORMATIVE_RE = re.compile(
+    r"\b(?:must(?:\s+not)?|never|always|required|forbidden|shall(?:\s+not)?|do\s+not|don't)\b",
+    re.IGNORECASE,
+)
+THEMATIC_BREAK_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 
 
 @dataclass
@@ -99,12 +112,15 @@ def _is_continuation_line(line: str, item_indent: int) -> bool:
     return not any(p.match(line) for p in (FENCE_RE, LIST_ITEM_RE, TABLE_ROW_RE, TABLE_SEP_RE))
 
 
-def _record_rule(result: CoverageResult, label: str, lineno: int, text: str) -> None:
+def _record_rule(
+    result: CoverageResult, label: str, lineno: int, text: str, *, standalone: bool = False
+) -> None:
     result.total_rules += 1
     body, gates, proses = _extract_trailing_tags(text)
+    kind = "standalone normative directive" if standalone else "rule"
     if not gates and not proses:
         result.errors.append(
-            f"[rule-coverage] Untagged rule at {label}:{lineno}: "
+            f"[rule-coverage] Untagged {kind} at {label}:{lineno}: "
             f"must end with [gate: path#id] or [prose: <reason>]"
         )
     elif not body.strip():
@@ -120,6 +136,21 @@ def _record_rule(result: CoverageResult, label: str, lineno: int, text: str) -> 
 def _label(result: CoverageResult) -> str:
     path = result.file_path
     return str(path.relative_to(result.root) if path.is_relative_to(result.root) else path)
+
+
+def _is_prose(line: str) -> bool:
+    if not line.strip() or line.lstrip().startswith("#") or line.startswith(("    ", "\t")):
+        return False
+    boundaries = (FENCE_RE, LIST_ITEM_RE, TABLE_ROW_RE, TABLE_SEP_RE, THEMATIC_BREAK_RE)
+    return not any(pattern.match(line) for pattern in boundaries)
+
+
+def _paragraph(lines: list[str], idx: int) -> tuple[str, int]:
+    parts = []
+    while idx < len(lines) and _is_prose(lines[idx]):
+        parts.append(lines[idx].strip().lstrip(">").strip())
+        idx += 1
+    return " ".join(filter(None, parts)), idx
 
 
 def _read_rules(root: Path, file_path: Path) -> CoverageResult:
@@ -194,7 +225,13 @@ def _read_rules(root: Path, file_path: Path) -> CoverageResult:
             idx = next_idx
             continue
 
-        idx += 1
+        if not _is_prose(line):
+            idx += 1
+            continue
+        paragraph, idx = _paragraph(lines, idx)
+        _, gates, prose = _extract_trailing_tags(paragraph)
+        if gates or prose or NORMATIVE_RE.search(INLINE_CODE_RE.sub("", paragraph)):
+            _record_rule(result, target_label, lineno, paragraph, standalone=True)
 
     if not seen_h2:
         result.errors.append(
@@ -204,7 +241,7 @@ def _read_rules(root: Path, file_path: Path) -> CoverageResult:
 
     if result.total_rules == 0:
         result.errors.append(
-            f"[rule-coverage] No normative list items found after first '##' heading in {target_label}"
+            f"[rule-coverage] No normative rules found after first '##' heading in {target_label}"
         )
         return result
 
@@ -242,35 +279,42 @@ def _gate_paths(result: CoverageResult):
         yield rel_inside, gate_id, lineno
 
 
-def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageResult:
-    """Validate rule-coverage tags and bidirectional gate markers."""
-    result = _read_rules(root.resolve(), file_path or Path("AGENTS.md"))
+def _check_claims(results: list[CoverageResult]) -> list[str]:
+    """Resolve forward references per file, then reconcile each script exactly once."""
     declared: dict[str, set[str]] = {}
     claimed: dict[str, set[str]] = {}
-    label = _label(result)
-    for path, gate_id, lineno in _gate_paths(result):
-        if path not in declared:
-            claimed[path] = set()
-            try:
-                declared[path] = extract_declared_markers(result.root / path)
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(f"[rule-coverage] Unable to read gate file {path}: {exc}")
-                declared[path] = set()
-        if gate_id not in declared[path]:
-            result.errors.append(
-                f"[rule-coverage] Missing '@enforces {gate_id}' marker in {path} "
-                f"(referenced at {label}:{lineno})"
-            )
-        else:
+    for result in results:
+        seen = set()
+        for path, gate_id, lineno in _gate_paths(result):
+            seen.add(path)
+            if path not in declared:
+                claimed[path] = set()
+                try:
+                    declared[path] = extract_declared_markers(result.root / path)
+                except (OSError, UnicodeDecodeError) as exc:
+                    result.errors.append(f"[rule-coverage] Unable to read gate file {path}: {exc}")
+                    declared[path] = set()
+            if gate_id not in declared[path]:
+                result.errors.append(
+                    f"[rule-coverage] Missing '@enforces {gate_id}' marker in {path} "
+                    f"(referenced at {_label(result)}:{lineno})"
+                )
             claimed[path].add(gate_id)
+        result.gate_files_checked = len(seen)
 
-    result.gate_files_checked = len(declared)
-    for path in sorted(declared):
-        for marker in sorted(declared[path] - claimed[path]):
-            result.errors.append(
-                f"[rule-coverage] Reverse coverage gap: '@enforces {marker}' in "
-                f"{path} is not claimed by any rule in {label}"
-            )
+    scope = ", ".join(_label(r) for r in results)
+    return [
+        f"[rule-coverage] Reverse coverage gap: '@enforces {marker}' in "
+        f"{path} is not claimed by any rule in {scope}"
+        for path in sorted(declared)
+        for marker in sorted(declared[path] - claimed[path])
+    ]
+
+
+def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageResult:
+    """Preserve the single-document contract used by verify-stack.py."""
+    result = _read_rules(root.resolve(), file_path or Path("AGENTS.md"))
+    result.errors.extend(_check_claims([result]))
     return result
 
 
@@ -298,26 +342,54 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--file",
-        default="AGENTS.md",
-        help="Rules markdown file to check, relative to --root or absolute (default: AGENTS.md).",
+        default=None,
+        help="Single rules markdown file to check, relative to --root or absolute. "
+        "Defaults to AGENTS.md when --files is omitted.",
+    )
+    parser.add_argument(
+        "--files",
+        nargs="+",
+        default=None,
+        help="One or more rules files to audit, for example: --files AGENTS.md CLAUDE.md.",
     )
     args = parser.parse_args(argv)
 
-    root = args.root.resolve() if args.root is not None else _infer_default_root(args.file)
-    result = verify_rule_coverage(root=root, file_path=Path(args.file))
+    if args.file and args.files:
+        print("FAIL: pass either --file or --files, not both", file=sys.stderr)
+        return 1
 
-    if result.ok:
-        print(
-            f"PASS: {result.file_path.name} "
-            f"({result.total_rules} rules: {result.gate_rules} gated, "
-            f"{result.prose_rules} prose; {result.gate_files_checked} gate files verified)"
-        )
-        return 0
+    targets = args.files or [args.file or "AGENTS.md"]
+    root = args.root.resolve() if args.root is not None else _infer_default_root(targets[0])
+    results = [_read_rules(root, Path(target)) for target in targets]
+    gaps = _check_claims(results)
+    if len(results) == 1:
+        results[0].errors.extend(gaps)
+        gaps = []
 
-    print(f"FAIL: {result.file_path.name} ({len(result.errors)} error(s))", file=sys.stderr)
-    for err in result.errors:
-        print(f"  - {err}", file=sys.stderr)
-    return 1
+    exit_code = 0
+    for result in results:
+        if result.ok and gaps:
+            continue
+        if result.ok:
+            print(
+                f"PASS: {result.file_path.name} "
+                f"({result.total_rules} rules: {result.gate_rules} gated, "
+                f"{result.prose_rules} prose; {result.gate_files_checked} gate files verified)"
+            )
+            continue
+        exit_code = 1
+        print(f"FAIL: {result.file_path.name} ({len(result.errors)} error(s))", file=sys.stderr)
+        for err in result.errors:
+            print(f"  - {err}", file=sys.stderr)
+
+    if gaps:
+        print(f"FAIL: {len(gaps)} reverse coverage gap(s) across {len(results)} files", file=sys.stderr)
+        for gap in gaps:
+            print(f"  - {gap}", file=sys.stderr)
+        return 1
+    if exit_code == 0 and len(targets) > 1:
+        print(f"PASS: {len(targets)} rule files verified")
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -677,6 +678,12 @@ def _mutate_untagged_agents_rule(work: Path) -> None:
         fh.write("\n- Always write clean and maintainable code.\n")
 
 
+def _mutate_untagged_standalone_directive(work: Path) -> None:
+    agents = work / "AGENTS.md"
+    with agents.open("a", encoding="utf-8") as fh:
+        fh.write("\nContributors must run the verifier before merging.\n")
+
+
 def _mutate_agents_table_row(work: Path) -> None:
     agents = work / "AGENTS.md"
     with agents.open("a", encoding="utf-8") as fh:
@@ -695,6 +702,38 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
     trailer = "".join(["Co-Authored", "-By: Claude <noreply", "@anthropic.com>"])
     with doctrine.open("a", encoding="utf-8") as fh:
         fh.write(f"\n{trailer}\n")
+
+
+def _shared_gate_controls(root: Path, work: Path) -> bool:
+    """Run the CLI with a gate whose claims are split across two documents."""
+    work.mkdir()
+    gate = work / "check.py"
+    markers = "# @enforces first\n# @enforces second\n"
+    gate.write_text(markers, encoding="utf-8")
+    (work / "AGENTS.md").write_text(
+        "## Rules\n- Check the first rule. [gate: check.py#first]\n", encoding="utf-8"
+    )
+    (work / "CLAUDE.md").write_text(
+        "## Rules\nYou must check the second rule. [gate: ./check.py#second]\n", encoding="utf-8"
+    )
+    command = [
+        sys.executable, "-B", str(root / "scripts" / "verify-rule-coverage.py"),
+        "--root", str(work), "--files", "AGENTS.md", "CLAUDE.md",
+    ]
+    ok = subprocess.run(command, capture_output=True, text=True)
+    if ok.returncode or "2 rule files verified" not in ok.stdout:
+        print(f"FAIL: shared gate claims were rejected: {ok.stderr}", file=sys.stderr)
+        return False
+    print("CONTROL PASS: shared-gate-claims -> both rule files accepted")
+
+    gate.write_text(markers + "# @enforces orphan\n", encoding="utf-8")
+    bad = subprocess.run(command, capture_output=True, text=True)
+    gap = "Reverse coverage gap: '@enforces orphan' in check.py"
+    if bad.returncode != 1 or gap not in bad.stderr or bad.stderr.count("[rule-coverage]") != 1:
+        print(f"FAIL: expected only the unclaimed shared marker: {bad.stderr}", file=sys.stderr)
+        return False
+    print("CONTROL PASS: orphan-shared-marker -> unclaimed marker rejected once")
+    return True
 
 
 # @enforces negative-controls
@@ -717,6 +756,7 @@ def run_negative_controls(root: Path) -> int:
         ("invalid-json-manifest", _mutate_invalid_json_manifest, "[manifest-parity]"),
         ("manifest-version-drift", _mutate_manifest_version_drift, "[manifest-parity]"),
         ("untagged-agents-rule", _mutate_untagged_agents_rule, "[rule-coverage]"),
+        ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),
@@ -725,6 +765,9 @@ def run_negative_controls(root: Path) -> int:
     passed_controls = 0
     with tempfile.TemporaryDirectory(prefix="milpa-stack-controls-") as tmp:
         tmp_root = Path(tmp)
+        if not _shared_gate_controls(root.resolve(), tmp_root / "shared-gate"):
+            return 1
+        passed_controls += 2
         clean_snapshot = tmp_root / "clean"
         _copy_repo(root, clean_snapshot)
 
@@ -750,7 +793,7 @@ def run_negative_controls(root: Path) -> int:
         f"(manifests={s.manifests_checked}, skills={s.skills_checked}, "
         f"codex_guarded={s.codex_guarded_skills}, links={s.links_checked}, "
         f"rules={s.rules_checked}, files_scanned={s.files_scanned}) + "
-        f"controls={passed_controls}/{len(controls)}"
+        f"controls={passed_controls}/{len(controls) + 2}"
     )
     return 0
 
