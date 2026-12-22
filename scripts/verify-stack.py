@@ -9,6 +9,7 @@ Verifies:
   - AGENTS.md rule-coverage parity via verify-rule-coverage.py
   - Zero private home paths, secret tokens, or unauthorized AI commit attribution
   - Seal-review bundle layout and standalone verifier controls on a disposable git repo
+  - Codex harness doc lists exactly the skills with allow_implicit_invocation: false
   - --controls mode running single-fault negative controls in an isolated temp copy
 """
 
@@ -605,6 +606,7 @@ def verify_repo(root: Path) -> VerifyResult:
 
     check_private_leaks(root_resolved, result)
     check_seal_bundle_layout(root_resolved, result)
+    check_codex_doc_parity(root_resolved, result)
     return result
 
 
@@ -765,6 +767,55 @@ def check_seal_bundle_layout(root: Path, result: VerifyResult) -> None:
         result.errors.append(f"[seal-bundle-layout] Unable to seal a disposable repo: {exc}")
 
 
+# @enforces codex-doc-parity
+def check_codex_doc_parity(root: Path, result: VerifyResult) -> None:
+    """Require docs/harness/codex.md to list exactly the explicit-invocation skills."""
+    expected: set[str] = set()
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
+            yaml_path = skill_dir / "agents" / "openai.yaml"
+            if not yaml_path.is_file():
+                continue
+            try:
+                values = [
+                    match.group(1).lower()
+                    for match in (
+                        ALLOW_IMPLICIT_RE.match(line)
+                        for line in yaml_path.read_text(encoding="utf-8").splitlines()
+                    )
+                    if match
+                ]
+            except (OSError, UnicodeDecodeError) as exc:
+                result.errors.append(
+                    f"[codex-doc-parity] Unable to read {skill_dir.name}/agents/openai.yaml: {exc}"
+                )
+                continue
+            if values and all(value == "false" for value in values):
+                expected.add(skill_dir.name)
+
+    doc_path = root / "docs" / "harness" / "codex.md"
+    if not doc_path.is_file():
+        result.errors.append("[codex-doc-parity] Missing docs/harness/codex.md")
+        return
+    try:
+        doc_text = doc_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[codex-doc-parity] Unable to read docs/harness/codex.md: {exc}")
+        return
+
+    documented = set(re.findall(r"skills/([a-z0-9-]+)/agents/openai\.yaml", doc_text))
+    for name in sorted(expected - documented):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md omits explicit-invocation skill '{name}'"
+        )
+    for name in sorted(documented - expected):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md lists '{name}' but that skill "
+            f"does not set allow_implicit_invocation: false"
+        )
+
+
 def _copy_repo(src: Path, dst: Path) -> None:
     def _ignore(_directory: str, names: list[str]) -> set[str]:
         return {name for name in names if name in SKIP_DIRS}
@@ -866,6 +917,15 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
         fh.write(f"\n{trailer}\n")
 
 
+def _mutate_codex_doc_omits_skill(work: Path) -> None:
+    path = work / "docs" / "harness" / "codex.md"
+    text = path.read_text(encoding="utf-8")
+    needle = "../../skills/sealed-review/agents/openai.yaml"
+    if needle not in text:
+        raise RuntimeError("codex.md does not link sealed-review for the parity control")
+    path.write_text(text.replace(needle, "../../skills/sealed-review/SKILL.md", 1), encoding="utf-8")
+
+
 def _mutate_seal_omits_review(work: Path) -> None:
     path = work / "scripts" / "seal-review.py"
     text = path.read_text(encoding="utf-8")
@@ -902,6 +962,7 @@ def run_negative_controls(root: Path) -> int:
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),
         ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
+        ("codex-doc-omits-skill", _mutate_codex_doc_omits_skill, "[codex-doc-parity]"),
     ]
 
     passed_controls = 0

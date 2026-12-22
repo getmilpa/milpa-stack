@@ -21,11 +21,14 @@ policy:
   allow_implicit_invocation: false
 ```
 
-Skills guarded with explicit invocation:
+Skills guarded with explicit invocation (`allow_implicit_invocation: false`):
 
-- [`milpa-mode`](../../skills/milpa-mode/agents/openai.yaml) — invoke explicitly with **`$milpa-mode`**.
-- [`safe-release`](../../skills/safe-release/agents/openai.yaml) — invoke explicitly with **`$safe-release`**.
 - [`blind-eval`](../../skills/blind-eval/agents/openai.yaml) — invoke explicitly with **`$blind-eval`**.
+- [`maker-auditor`](../../skills/maker-auditor/agents/openai.yaml) — invoke explicitly with **`$maker-auditor`**.
+- [`milpa-mode`](../../skills/milpa-mode/agents/openai.yaml) — invoke explicitly with **`$milpa-mode`**.
+- [`milpa-setup`](../../skills/milpa-setup/agents/openai.yaml) — invoke explicitly with **`$milpa-setup`**.
+- [`safe-release`](../../skills/safe-release/agents/openai.yaml) — invoke explicitly with **`$safe-release`**.
+- [`sealed-review`](../../skills/sealed-review/agents/openai.yaml) — invoke explicitly with **`$sealed-review`**.
 
 Why this matters in Codex:
 

@@ -21,6 +21,7 @@ python3 -B scripts/verify-stack.py --controls
 - No repository text file may leak private workstation home paths, credential or secret tokens, or unauthorized AI commit attribution outside explicit ban documentation. [gate: scripts/verify-stack.py#no-private-leaks]
 - Every check in `scripts/verify-stack.py` must be calibrated by single-fault negative controls via `python3 -B scripts/verify-stack.py --controls` running in an isolated temporary copy with zero writes to the live working tree. [gate: scripts/verify-stack.py#negative-controls]
 - `scripts/seal-review.py` must seal a disposable git range into `REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`, and the generated verifier must pass `verify-bundle.py --controls`. [gate: scripts/verify-stack.py#seal-bundle-layout]
+- `docs/harness/codex.md` must list exactly the skills whose `agents/openai.yaml` sets `allow_implicit_invocation: false`. [gate: scripts/verify-stack.py#codex-doc-parity]
 
 ## Authoring, Workflow & Epistemic Standards
 
