@@ -19,25 +19,27 @@ A maker has frozen a local branch at an exact commit SHA and delivered a sealed 
 | Artifact | What the Auditor Checks |
 |---|---|
 | `SHA256SUMS` | Matches every bundle file byte-for-byte with zero missing/extra entries |
-| `REVIEW.md` | Frozen commit SHA, base ref, scope summary, risk notes, and claimed commands |
-| Patch / diff files | Match `git diff <base>..<head>` exactly with zero unrecorded edits |
-| `verify` | Executable, non-trivial verification script running real tests and static gates |
-| `controls` | Executable single-fault negative controls that fail on injected faults and restore cleanly |
+| `REVIEW.md` | Repo, base SHA, head SHA, commit count, file stat, and verification commands |
+| `diffs/<nn>-<short-sha>.patch` | One binary-safe patch per commit, in chronological order |
+| `total.diff` | Exact binary-safe diff for `merge-base(base, head)..head` |
+| `commits.txt` | Exact commit metadata and log for the sealed range |
+| `verify-bundle.py` | Standalone checksum, leak, and attribution verifier; `--controls` injects single-fault mutations |
 
 ## Ordered Steps
 
 ### 1. Verify Bundle Integrity and Freeze Parity
 Apply [drift-check](../../drift-check/SKILL.md) and [sealed-review](../../sealed-review/SKILL.md):
-- Verify `SHA256SUMS` against every file in the bundle (`sha256sum -c SHA256SUMS` or equivalent). Any checksum mismatch is an immediate **REJECT**.
-- Confirm the commit SHA recorded in `REVIEW.md` matches the checked-out branch `HEAD` and that the bundle diff matches `git diff <base>..<head>` byte-for-byte.
+- Verify `SHA256SUMS` against every file in the bundle (`python3 -B verify-bundle.py` or `sha256sum -c SHA256SUMS`). Any checksum mismatch is an immediate **REJECT**.
+- Confirm the head SHA recorded in `REVIEW.md` matches the checked-out branch `HEAD` and that `total.diff` matches `git diff --binary --full-index <merge-base>..<head>` byte-for-byte.
 - Confirm the working tree is completely clean (`git status --porcelain` empty).
 
 ### 2. Execute Self-Contained Verification and Negative Controls
 Apply [frame-check-control](../../frame-check-control/SKILL.md) and [principle-mutate](../../principle-mutate/SKILL.md):
-- Read `verify` and `controls` *before* running them — confirm they are not no-ops, mocked passes, or destructive commands.
-- Run `verify` independently and confirm exit `0` with real test and gate execution.
-- Run `controls` independently and verify that every single-fault negative control **actually fails** on the injected fault and cleanly restores state afterward.
-- Check `git status --porcelain` immediately after running both scripts; any collateral write to the live repo tree is a blocking defect ([fail-closed](../../fail-closed/SKILL.md)).
+- Read `verify-bundle.py` *before* running it — confirm it is not a no-op, a mocked pass, or a destructive command.
+- Run `python3 -B verify-bundle.py` independently and confirm exit `0`.
+- Run `python3 -B verify-bundle.py --controls` independently and verify that every single-fault negative control **actually fails** on the injected fault.
+- Run the repository verification commands named in `REVIEW.md` against the frozen commit.
+- Check `git status --porcelain` immediately after running the verifier; any collateral write to the live repo tree is a blocking defect ([fail-closed](../../fail-closed/SKILL.md)).
 
 ### 3. Perform Line-by-Line Diff Audit
 Inspect every changed hunk across all files — never skim summaries:
@@ -54,7 +56,7 @@ Return exactly one unambiguous verdict pinned to the frozen commit SHA and `SHA2
 Verdict:   LGTM | REJECT
 Commit:    <exact 40-char HEAD SHA>
 Bundle:    <bundle path> (SHA256SUMS verified)
-Commands:  <exact verify + controls commands and exit status>
+Commands:  <exact verify-bundle.py + --controls commands and exit status>
 Findings:  <none, or numbered blocking defects with file:line + required fix>
 ```
 

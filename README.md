@@ -71,7 +71,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
 
 | Skill | Purpose |
 |---|---|
-| [`sealed-review`](skills/sealed-review/SKILL.md) | Build and verify self-contained local review bundles (`total.diff`, `commits.txt`, `SHA256SUMS`, `verify-bundle.py`). |
+| [`sealed-review`](skills/sealed-review/SKILL.md) | Build and verify self-contained local review bundles (`REVIEW.md`, `diffs/`, `total.diff`, `commits.txt`, `SHA256SUMS`, `verify-bundle.py`). |
 | [`maker-auditor`](skills/maker-auditor/SKILL.md) | Coordinate strict builder/auditor separation across paired panes, subagents, or independent sessions. |
 | [`safe-release`](skills/safe-release/SKILL.md) | Execute signed releases, supply-chain parity checks, and fresh cattle-install verification from live registries. |
 | [`decision-ledger`](skills/decision-ledger/SKILL.md) | Maintain lightweight `.decisions/`, `.evidence/`, and `HANDOFF.md` records for durable engineering memory. |

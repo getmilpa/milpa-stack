@@ -67,7 +67,7 @@ Load these 16 focused skills on demand whenever a playbook invokes them:
   - [clean-git](../clean-git/SKILL.md) — signed English commits, clean trees, zero force-push, zero leaks or AI attribution trailers.
   - [safe-release](../safe-release/SKILL.md) — signed annotated tags, `--match-head-commit` merges, and live cattle registry checks.
 - **Independent Review:**
-  - [sealed-review](../sealed-review/SKILL.md) — build and verify self-contained bundles (`REVIEW.md`, diffs, `SHA256SUMS`, `verify`, `controls`).
+  - [sealed-review](../sealed-review/SKILL.md) — build and verify self-contained bundles (`REVIEW.md`, `diffs/`, `total.diff`, `commits.txt`, `SHA256SUMS`, `verify-bundle.py`).
   - [maker-auditor](../maker-auditor/SKILL.md) — strict role separation between builder and read-only line-by-line auditor.
 - **Atomic Principles:**
   - [principle-cattle](../principle-cattle/SKILL.md) — measure release and onboarding truth only on fresh disposable installs.

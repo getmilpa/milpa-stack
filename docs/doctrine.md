@@ -53,7 +53,7 @@ Separating structural cuts from behavioral changes keeps diffs legible to human 
 
 The agent that wrote the code shares the same blind spots as the code it wrote. Separate execution from verification:
 
-- **Maker**: Implements the change, runs shift-left checks and negative controls, freezes a local commit range, and seals a self-contained review bundle (exact unified diff, commit log, `REVIEW.md` rationale, `SHA256SUMS`, and standalone verifier).
+- **Maker**: Implements the change, runs shift-left checks and negative controls, freezes a local commit range, and seals a self-contained review bundle (`REVIEW.md`, per-commit patches, exact unified diff, commit log, `SHA256SUMS`, and standalone verifier).
 - **Auditor**: Starts in a fresh context or paired session, verifies bundle checksums first, inspects the sealed diff line-by-line against invariants and security boundaries, and issues an explicit `LGTM` or `CHANGES_REQUESTED`.
 - **Hard gate**: Zero `git push`, PR creation, branch merge, or package publish occurs before the auditor's `LGTM` on the exact sealed commit SHA.
 

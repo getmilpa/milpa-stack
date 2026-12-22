@@ -8,6 +8,7 @@ Verifies:
   - Relative Markdown link resolution across README.md, AGENTS.md, docs/**, skills/**
   - AGENTS.md rule-coverage parity via verify-rule-coverage.py
   - Zero private home paths, secret tokens, or unauthorized AI commit attribution
+  - Seal-review bundle layout and standalone verifier controls on a disposable git repo
   - --controls mode running single-fault negative controls in an isolated temp copy
 """
 
@@ -20,6 +21,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -602,7 +604,165 @@ def verify_repo(root: Path) -> VerifyResult:
     result.errors.extend(rc_res.errors)
 
     check_private_leaks(root_resolved, result)
+    check_seal_bundle_layout(root_resolved, result)
     return result
+
+
+def _git(repo: Path, args: list[str]) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        text=True,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(f"git {' '.join(args)} failed: {detail or proc.returncode}")
+    return proc.stdout
+
+
+# @enforces seal-bundle-layout
+def check_seal_bundle_layout(root: Path, result: VerifyResult) -> None:
+    """Seal a disposable git range and require the documented bundle layout."""
+    script = root / "scripts" / "seal-review.py"
+    if not script.is_file():
+        result.errors.append("[seal-bundle-layout] Missing scripts/seal-review.py")
+        return
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="milpa-seal-layout-") as tmp:
+            tmp_root = Path(tmp)
+            repo = tmp_root / "repo"
+            bundle = tmp_root / "bundle"
+            repo.mkdir()
+            _git(repo, ["init"])
+            _git(repo, ["config", "user.email", "seal-check@example.com"])
+            _git(repo, ["config", "user.name", "Seal Check"])
+            _git(repo, ["config", "commit.gpgsign", "false"])
+            (repo / "README.md").write_text("seed\n", encoding="utf-8")
+            _git(repo, ["add", "README.md"])
+            _git(repo, ["commit", "-m", "Initial commit"])
+            base_sha = _git(repo, ["rev-parse", "HEAD"]).strip()
+
+            (repo / "feature.txt").write_text("feature\n", encoding="utf-8")
+            _git(repo, ["add", "feature.txt"])
+            _git(repo, ["commit", "-m", "Add feature note"])
+            (repo / "blob.bin").write_bytes(b"\x00\x01\x02")
+            _git(repo, ["add", "blob.bin"])
+            _git(repo, ["commit", "-m", "Add binary blob"])
+            head_sha = _git(repo, ["rev-parse", "HEAD"]).strip()
+            commit_shas = [
+                line.strip()
+                for line in _git(repo, ["rev-list", "--reverse", f"{base_sha}..{head_sha}"]).splitlines()
+                if line.strip()
+            ]
+
+            seal = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(script),
+                    "--repo",
+                    str(repo),
+                    "--base",
+                    base_sha,
+                    "--out",
+                    str(bundle),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+                text=True,
+            )
+            if seal.returncode != 0:
+                detail = (seal.stderr or seal.stdout or "").strip()
+                result.errors.append(
+                    f"[seal-bundle-layout] seal-review.py failed on a disposable repo: {detail}"
+                )
+                return
+
+            required = (
+                "REVIEW.md",
+                "total.diff",
+                "commits.txt",
+                "verify-bundle.py",
+                "SHA256SUMS",
+            )
+            for name in required:
+                if not (bundle / name).is_file():
+                    result.errors.append(f"[seal-bundle-layout] Bundle missing {name}")
+
+            review_path = bundle / "REVIEW.md"
+            if review_path.is_file():
+                review = review_path.read_text(encoding="utf-8")
+                for needle in (base_sha, head_sha, "Commit count", "File stat", "verify-bundle.py --controls"):
+                    if needle not in review:
+                        result.errors.append(
+                            f"[seal-bundle-layout] REVIEW.md missing required summary field: {needle}"
+                        )
+
+            diffs_dir = bundle / "diffs"
+            if not diffs_dir.is_dir():
+                result.errors.append("[seal-bundle-layout] Bundle missing diffs/ directory")
+            else:
+                patches = sorted(path.name for path in diffs_dir.glob("*.patch"))
+                if len(patches) != len(commit_shas):
+                    result.errors.append(
+                        "[seal-bundle-layout] diffs/ does not contain one patch per sealed commit"
+                    )
+                width = max(2, len(str(len(commit_shas))))
+                for index, sha in enumerate(commit_shas, start=1):
+                    short = _git(repo, ["rev-parse", "--short=7", sha]).strip()
+                    expected = f"{index:0{width}d}-{short}.patch"
+                    if expected not in patches:
+                        result.errors.append(
+                            f"[seal-bundle-layout] Missing chronological patch {expected}"
+                        )
+
+            total_diff = bundle / "total.diff"
+            if total_diff.is_file() and b"GIT binary patch" not in total_diff.read_bytes():
+                result.errors.append(
+                    "[seal-bundle-layout] total.diff is not a binary-safe diff of the sealed range"
+                )
+
+            sums_path = bundle / "SHA256SUMS"
+            if sums_path.is_file():
+                listed = {
+                    line.split("  ", 1)[1]
+                    for line in sums_path.read_text(encoding="utf-8").splitlines()
+                    if "  " in line
+                }
+                for name in required:
+                    if name != "SHA256SUMS" and name not in listed:
+                        result.errors.append(
+                            f"[seal-bundle-layout] SHA256SUMS does not cover {name}"
+                        )
+                if diffs_dir.is_dir():
+                    for patch in diffs_dir.glob("*.patch"):
+                        rel = f"diffs/{patch.name}"
+                        if rel not in listed:
+                            result.errors.append(
+                                f"[seal-bundle-layout] SHA256SUMS does not cover {rel}"
+                            )
+
+            verifier = bundle / "verify-bundle.py"
+            if verifier.is_file():
+                verified = subprocess.run(
+                    [sys.executable, "-B", str(verifier), "--controls"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    text=True,
+                    cwd=str(bundle),
+                )
+                if verified.returncode != 0:
+                    detail = (verified.stderr or verified.stdout or "").strip()
+                    result.errors.append(
+                        f"[seal-bundle-layout] verify-bundle.py --controls failed: {detail}"
+                    )
+    except (OSError, RuntimeError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[seal-bundle-layout] Unable to seal a disposable repo: {exc}")
 
 
 def _copy_repo(src: Path, dst: Path) -> None:
@@ -706,6 +866,18 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
         fh.write(f"\n{trailer}\n")
 
 
+def _mutate_seal_omits_review(work: Path) -> None:
+    path = work / "scripts" / "seal-review.py"
+    text = path.read_text(encoding="utf-8")
+    needle = 'REVIEW_FILENAME = "REVIEW.md"'
+    if needle not in text:
+        raise RuntimeError("seal-review.py is missing REVIEW_FILENAME for the layout control")
+    path.write_text(
+        text.replace(needle, 'REVIEW_FILENAME = "REVIEW-OMITTED.md"', 1),
+        encoding="utf-8",
+    )
+
+
 # @enforces negative-controls
 def run_negative_controls(root: Path) -> int:
     baseline = verify_repo(root)
@@ -729,6 +901,7 @@ def run_negative_controls(root: Path) -> int:
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),
+        ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
     ]
 
     passed_controls = 0

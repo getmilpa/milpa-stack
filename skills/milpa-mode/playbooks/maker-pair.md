@@ -14,7 +14,7 @@ High-risk changes, multi-file features, security-sensitive fixes, releases, or a
 | Role | Owns | Strictly Forbidden |
 |---|---|---|
 | **Maker (Builder)** | Code edits, tests, local commits, sealed bundle generation, pushing/PR *only after LGTM* | Self-approving, pushing before `LGTM`, mutating branch while audit is active |
-| **Auditor (Verifier)** | Bundle verification, independent execution of `verify` & `controls`, line-by-line diff review, `LGTM` / `REJECT` verdict | Editing production code, amending commits, pushing, opening PRs, relaxing thresholds |
+| **Auditor (Verifier)** | Bundle verification, independent execution of `verify-bundle.py --controls`, line-by-line diff review, `LGTM` / `REJECT` verdict | Editing production code, amending commits, pushing, opening PRs, relaxing thresholds |
 
 Choose the transport matching your runtime harness:
 - **Antigravity:** Termita pair or read-only review subagent ([docs/harness/antigravity.md](../../../docs/harness/antigravity.md)).
@@ -36,14 +36,14 @@ Choose the transport matching your runtime harness:
 ### 3. Maker Freezes Branch and Seals the Review Bundle
 Apply [sealed-review](../../sealed-review/SKILL.md) using [seal-review.py](../../../scripts/seal-review.py):
 - Freeze the branch at an exact commit SHA — perform zero commits, rebases, or amends while the audit runs.
-- Generate the self-contained bundle (`REVIEW.md`, exact patch/diff, `SHA256SUMS`, `verify`, negative `controls`) in a review directory outside tracked source paths (or explicitly git-ignored).
+- Generate the self-contained bundle (`REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, `SHA256SUMS`) in a review directory outside tracked source paths (or explicitly git-ignored).
 - Send the Auditor a concise, self-contained freeze handoff:
 
 ```text
 Audit request — Frozen branch ready
 Repo:     <repo path>
 Range:    <base-ref>..<frozen-HEAD-SHA>
-Bundle:   <bundle dir> (includes SHA256SUMS, REVIEW.md, diff, verify, controls)
+Bundle:   <bundle dir> (REVIEW.md, diffs/, total.diff, commits.txt, verify-bundle.py, SHA256SUMS)
 Playbook: Run sealed-audit.md; return LGTM or REJECT pinned to this SHA.
 ```
 
