@@ -9,6 +9,7 @@ Verifies:
   - AGENTS.md rule-coverage parity via verify-rule-coverage.py
   - Zero private home paths, secret tokens, or unauthorized AI commit attribution
   - Seal and verify a disposable Git range, including a binary change
+  - Codex documentation matches the skills requiring explicit invocation
   - --controls mode running single-fault negative controls in an isolated temp copy
 """
 
@@ -108,6 +109,7 @@ class VerifyStats:
 class VerifyResult:
     root: Path
     stats: VerifyStats = field(default_factory=VerifyStats)
+    explicit_skills: set[str] = field(default_factory=set)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -367,59 +369,38 @@ def check_skills(root: Path, result: VerifyResult) -> None:
                 f"[skill-frontmatter] Missing non-empty 'description' in {rel_dir}/SKILL.md"
             )
 
-        openai_yaml = skill_dir / "agents" / "openai.yaml"
-        disable_raw = frontmatter.get("disable-model-invocation")
-        disable_model = False
-        if disable_raw is not None:
-            lowered = disable_raw.strip().lower()
-            if lowered == "true":
-                disable_model = True
-            elif lowered != "false":
-                result.errors.append(
-                    f"[codex-policy-parity] Invalid boolean 'disable-model-invocation: {disable_raw}' "
-                    f"in {rel_dir}/SKILL.md"
-                )
+        _check_invocation(skill_dir, frontmatter, result)
 
-        if disable_model:
-            result.stats.codex_guarded_skills += 1
-            if not openai_yaml.is_file():
-                result.errors.append(
-                    f"[codex-policy-parity] {rel_dir}/SKILL.md sets disable-model-invocation: true "
-                    f"but {rel_dir}/agents/openai.yaml is missing"
-                )
-                continue
 
-            try:
-                yaml_lines = openai_yaml.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(
-                    f"[codex-policy-parity] Unable to read {rel_dir}/agents/openai.yaml: {exc}"
-                )
-                continue
+def _check_invocation(skill: Path, fields: dict[str, str], result: VerifyResult) -> None:
+    """Use the same policy read for the skill check and the documentation inventory."""
+    path = skill / "agents" / "openai.yaml"
+    rel = f"skills/{skill.name}/agents/openai.yaml"
+    flag = fields.get("disable-model-invocation", "false").strip().lower()
+    if flag not in {"true", "false"}:
+        result.errors.append(f"[codex-policy-parity] Invalid disable-model-invocation in {skill.name}")
+        return
+    if flag == "true":
+        result.stats.codex_guarded_skills += 1
+    elif not path.is_file():
+        return
 
-            found_values: list[str] = []
-            for ln in yaml_lines:
-                m = ALLOW_IMPLICIT_RE.match(ln)
-                if m:
-                    found_values.append(m.group(1).lower())
-
-            if not found_values or any(val != "false" for val in found_values):
-                result.errors.append(
-                    f"[codex-policy-parity] {rel_dir}/agents/openai.yaml must set "
-                    f"'allow_implicit_invocation: false' to match disable-model-invocation: true"
-                )
-        elif openai_yaml.is_file():
-            try:
-                content = openai_yaml.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(
-                    f"[codex-policy-parity] Unable to read {rel_dir}/agents/openai.yaml: {exc}"
-                )
-                continue
-            if not content.strip():
-                result.errors.append(
-                    f"[codex-policy-parity] Empty {rel_dir}/agents/openai.yaml"
-                )
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[codex-policy-parity] Unable to read {rel}: {exc}")
+        return
+    values = [
+        match.group(1).lower()
+        for line in content.splitlines()
+        if (match := ALLOW_IMPLICIT_RE.match(line))
+    ]
+    if not content.strip() or len(values) > 1:
+        result.errors.append(f"[codex-policy-parity] Empty or ambiguous policy in {rel}")
+    elif values == ["false"]:
+        result.explicit_skills.add(skill.name)
+    elif flag == "true":
+        result.errors.append(f"[codex-policy-parity] {rel} must set allow_implicit_invocation: false")
 
 
 def _strip_fenced_blocks(lines: list[str]) -> list[tuple[int, str]]:
@@ -596,6 +577,7 @@ def verify_repo(root: Path) -> VerifyResult:
 
     check_private_leaks(root_resolved, result)
     check_seal_bundle_layout(root_resolved, result)
+    check_codex_doc_parity(root_resolved, result)
     return result
 
 
@@ -683,12 +665,46 @@ def _reject_empty_range(root: Path, tmp: Path) -> bool:
     repo, out = tmp / "single", tmp / "empty-bundle"
     head = _fixture_repo(repo)
     rejected = _seal(root, repo, head, out)
-    if (rejected.returncode != 1 or "0 commits" not in rejected.stderr
-            or "Traceback" in rejected.stderr or out.exists()):
+    if (
+        rejected.returncode != 1
+        or "0 commits" not in rejected.stderr
+        or "Traceback" in rejected.stderr
+        or out.exists()
+    ):
         print("FAIL: expected a clean refusal of a zero-commit range", file=sys.stderr)
         return False
     print("CONTROL PASS: empty-range -> 0 commits rejected before writing a bundle")
     return True
+
+
+# @enforces codex-doc-parity
+def check_codex_doc_parity(root: Path, result: VerifyResult) -> None:
+    """Require docs/harness/codex.md to list exactly the explicit-invocation skills."""
+    expected = result.explicit_skills
+    doc_path = root / "docs" / "harness" / "codex.md"
+    if not doc_path.is_file():
+        result.errors.append("[codex-doc-parity] Missing docs/harness/codex.md")
+        return
+    try:
+        doc_text = doc_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[codex-doc-parity] Unable to read docs/harness/codex.md: {exc}")
+        return
+
+    prose = "\n".join(line for _, line in _strip_fenced_blocks(doc_text.splitlines()))
+    links = re.findall(r"\]\(\.\./\.\./skills/([a-z0-9-]+)/agents/openai\.yaml\)", prose)
+    documented = set(links)
+    if len(links) != len(documented):
+        result.errors.append("[codex-doc-parity] Duplicate explicit-invocation policy link")
+    for name in sorted(expected - documented):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md omits explicit-invocation skill '{name}'"
+        )
+    for name in sorted(documented - expected):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md lists '{name}' but that skill "
+            f"does not set allow_implicit_invocation: false"
+        )
 
 
 def _copy_repo(src: Path, dst: Path) -> None:
@@ -798,6 +814,15 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
         fh.write(f"\n{trailer}\n")
 
 
+def _mutate_codex_doc_omits_skill(work: Path) -> None:
+    path = work / "docs" / "harness" / "codex.md"
+    text = path.read_text(encoding="utf-8")
+    needle = "../../skills/sealed-review/agents/openai.yaml"
+    if needle not in text:
+        raise RuntimeError("codex.md does not link sealed-review for the parity control")
+    path.write_text(text.replace(needle, "../../skills/sealed-review/SKILL.md", 1), encoding="utf-8")
+
+
 def _mutate_seal_omits_review(work: Path) -> None:
     path = work / "scripts" / "seal-review.py"
     text = path.read_text(encoding="utf-8")
@@ -863,6 +888,7 @@ def run_negative_controls(root: Path) -> int:
         ("manifest-version-drift", _mutate_manifest_version_drift, "[manifest-parity]"),
         ("untagged-agents-rule", _mutate_untagged_agents_rule, "[rule-coverage]"),
         ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
+        ("codex-doc-omits-skill", _mutate_codex_doc_omits_skill, "[codex-doc-parity]"),
         ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),

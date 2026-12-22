@@ -21,11 +21,14 @@ policy:
   allow_implicit_invocation: false
 ```
 
-Skills guarded with explicit invocation:
+Skills guarded with explicit invocation (`allow_implicit_invocation: false`):
 
-- [`milpa-mode`](../../skills/milpa-mode/agents/openai.yaml) — invoke explicitly with **`$milpa-mode`**.
-- [`safe-release`](../../skills/safe-release/agents/openai.yaml) — invoke explicitly with **`$safe-release`**.
 - [`blind-eval`](../../skills/blind-eval/agents/openai.yaml) — invoke explicitly with **`$blind-eval`**.
+- [`maker-auditor`](../../skills/maker-auditor/agents/openai.yaml) — invoke explicitly with **`$maker-auditor`**.
+- [`milpa-mode`](../../skills/milpa-mode/agents/openai.yaml) — invoke explicitly with **`$milpa-mode`**.
+- [`milpa-setup`](../../skills/milpa-setup/agents/openai.yaml) — invoke explicitly with **`$milpa-setup`**.
+- [`safe-release`](../../skills/safe-release/agents/openai.yaml) — invoke explicitly with **`$safe-release`**.
+- [`sealed-review`](../../skills/sealed-review/agents/openai.yaml) — invoke explicitly with **`$sealed-review`**.
 
 Why this matters in Codex:
 
@@ -45,7 +48,7 @@ $blind-eval Benchmark our CLI quickstart on a fresh cattle workspace with frozen
 
 Codex executes commands inside a strict sandbox by default, which aligns naturally with [`fail-closed`](../../skills/fail-closed/SKILL.md) and [`shift-left`](../../skills/shift-left/SKILL.md):
 
-1. **Run sandboxed first:** execute unit tests, linters, [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py), [`scripts/verify-stack.py`](../../scripts/verify-stack.py), and local negative controls completely inside the sandbox.
+1. **Run sandboxed first:** execute unit tests, linters, [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py), [`scripts/verify-stack.py`](../../scripts/verify-stack.py), [`scripts/validate-surface.py`](../../scripts/validate-surface.py), and local negative controls completely inside the sandbox.
 2. **Isolate escalations to one command:** if a step genuinely needs network access (e.g., querying npm/PyPI metadata or running an unpinned cattle install in `$safe-release`) or host GPG signing (`git tag -s`), split the workflow so *only* that single command requests escalated approval — never escalate an entire shell pipeline.
 3. **Never misclassify sandbox denials:** if a network or socket call fails due to Codex's sandbox policy, classify the failure as `HARNESS_ENV` (never `PRODUCT_BUG` and never silent `PASS`). Do not reinstall or mutate project files to work around a sandbox restriction.
 
@@ -55,7 +58,7 @@ Codex excels as the independent read-only Auditor (either standalone or on the r
 
 1. Receive a sealed bundle created by [`scripts/seal-review.py`](../../scripts/seal-review.py) along with base and head commit SHAs.
 2. Follow the [Sealed Audit playbook](../../skills/milpa-mode/playbooks/sealed-audit.md): run `python3 -B <bundle>/verify-bundle.py --controls` inside the sandbox to verify `SHA256SUMS` and hygiene controls, inspect `REVIEW.md`, run repo tests, and audit `total.diff` line-by-line.
-3. Return a crisp `LGTM` or `CHANGES_REQUESTED` verdict citing exact file paths, line numbers, raw command outputs, and unverified surfaces ([`principle-honesty`](../../skills/principle-honesty/SKILL.md)).
+3. Return a crisp `APPROVED`, `CHANGES_REQUESTED`, or `BLOCKED` verdict citing exact file paths, line numbers, raw command outputs, and unverified surfaces ([`principle-honesty`](../../skills/principle-honesty/SKILL.md)).
 
 ## Related
 

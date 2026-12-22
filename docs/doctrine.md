@@ -53,9 +53,9 @@ Separating structural cuts from behavioral changes keeps diffs legible to human 
 
 The agent that wrote the code shares the same blind spots as the code it wrote. Separate execution from verification:
 
-- **Maker**: Implements the change, runs shift-left checks and negative controls, freezes a local commit range, and seals a self-contained review bundle (exact unified diff, commit log, `REVIEW.md` rationale, `SHA256SUMS`, and standalone verifier).
-- **Auditor**: Starts in a fresh context or paired session, verifies bundle checksums first, inspects the sealed diff line-by-line against invariants and security boundaries, and issues an explicit `LGTM` or `CHANGES_REQUESTED`.
-- **Hard gate**: Zero `git push`, PR creation, branch merge, or package publish occurs before the auditor's `LGTM` on the exact sealed commit SHA.
+- **Maker**: Implements the change, runs shift-left checks and negative controls, freezes a local commit range, and seals a self-contained review bundle (`REVIEW.md`, per-commit patches, exact unified diff, commit log, `SHA256SUMS`, and standalone verifier).
+- **Auditor**: Starts in a fresh context or paired session, verifies bundle checksums first, inspects the sealed diff line-by-line against invariants and security boundaries, and issues an explicit `APPROVED` or `CHANGES_REQUESTED`.
+- **Hard gate**: Zero `git push`, PR creation, branch merge, or package publish occurs before the auditor's `APPROVED` on the exact sealed commit SHA.
 
 Use [scripts/seal-review.py](../scripts/seal-review.py) to seal any git branch range into a verifiable local bundle.
 
@@ -109,6 +109,19 @@ When benchmarking agents, prompts, skills, or models:
   - `MODEL_CEILING` — genuine reasoning or capability limit under clean conditions
 
 ---
+
+## Diagnostic Split — INV vs DOM
+
+A red check is not yet a root cause. Classify the broken surface before editing code:
+
+- **INV** is harness and tooling machinery: skill routing, manifests, `AGENTS.md` budgets, hooks, CI workflows, and gate scripts. Repair the instrument, and prove the repair with a negative control, before changing product code.
+- **DOM** is domain logic and contracts: authorization decisions, API payloads, migrations, algorithms, and user-visible edge cases. Patch domain code only after a minimal reproducer fails for that contract.
+
+If both surfaces are red, contain the DOM user impact first, then restore the INV gate so the same fault cannot ship again. See [scripts/validate-surface.py](../scripts/validate-surface.py) for the always-on INV checks.
+
+The repository limits `AGENTS.md` to 39 lines and 5,123 bytes. Local budget flags can lower either cap. Every sibling skill needs a description and a link from the router.
+
+The surface check parses Python and shell scripts without running them. It checks executable interpreter lines in `.githooks/` and inspects scripts in `hooks/`, `.claude/hooks/` and `.cursor/hooks/` when present. For `hooks/hooks.json`, `.claude/hooks.json` and `.cursor/hooks.json` it also checks direct local script references in command hooks. Prove hook behavior separately in a disposable checkout.
 
 ## Putting the Doctrine to Work
 
