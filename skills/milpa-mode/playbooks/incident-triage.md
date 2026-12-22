@@ -29,6 +29,8 @@ Apply [drift-check](../../drift-check/SKILL.md) across every runtime layer befor
 
 Confirm whether the trigger is code regression, dependency drift, config skew, or upstream outage before writing a patch.
 
+Classify the broken surface before patching. **INV** failures live in harness, tooling, budgets, hooks, CI, manifests, and gate scripts. **DOM** failures live in domain logic and contracts. Fix the surface that actually failed: do not loosen an INV gate to hide a DOM bug, and do not rewrite domain code to paper over a broken verifier. If both are red, contain the DOM user impact first, then restore the INV gate.
+
 ### 3. Isolate a Minimal Deterministic Reproducer
 Apply [shift-left](../../shift-left/SKILL.md):
 - Halt unrelated workstreams on P0 incidents.

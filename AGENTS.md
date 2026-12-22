@@ -9,6 +9,7 @@ Verification commands:
 ```bash
 python3 -B scripts/verify-rule-coverage.py
 python3 -B scripts/verify-stack.py --controls
+python3 -B scripts/validate-surface.py --controls
 ```
 
 ## Repository Integrity & Automated Gates
@@ -22,6 +23,11 @@ python3 -B scripts/verify-stack.py --controls
 - Every check in `scripts/verify-stack.py` must be calibrated by single-fault negative controls via `python3 -B scripts/verify-stack.py --controls` running in an isolated temporary copy with zero writes to the live working tree. [gate: scripts/verify-stack.py#negative-controls]
 - `scripts/seal-review.py` must seal a disposable git range into `REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`, and the generated verifier must pass `verify-bundle.py --controls`. [gate: scripts/verify-stack.py#seal-bundle-layout]
 - `docs/harness/codex.md` must list exactly the skills whose `agents/openai.yaml` sets `allow_implicit_invocation: false`. [gate: scripts/verify-stack.py#codex-doc-parity]
+- `AGENTS.md` must stay within the configured line and byte budget so new prose requires trimming existing prose. [gate: scripts/validate-surface.py#agents-budget]
+- Every `skills/<name>/SKILL.md` must have valid frontmatter and be referenced by the `milpa-mode` router, with skill manifests that declare skills pointing at `./skills/`. [gate: scripts/validate-surface.py#orphan-skills]
+- Every Python script under `scripts/` must compile, and every script path referenced from `skills/` or `docs/` must exist. [gate: scripts/validate-surface.py#script-surface]
+- Surface scans must report zero private workstation paths and zero secret-token patterns. [gate: scripts/validate-surface.py#surface-leaks]
+- Every check in `scripts/validate-surface.py` must be calibrated by single-fault negative controls via `python3 -B scripts/validate-surface.py --controls` running in an isolated temporary copy with zero writes to the live working tree. [gate: scripts/validate-surface.py#surface-controls]
 
 ## Authoring, Workflow & Epistemic Standards
 

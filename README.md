@@ -98,6 +98,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
   - [scripts/verify-stack.py](scripts/verify-stack.py) — Self-verifier for manifests, skill frontmatter, Codex policy parity, Markdown links, rule coverage, leak scanning, and negative controls.
   - [scripts/verify-rule-coverage.py](scripts/verify-rule-coverage.py) — Portable `[gate: path#id]` / `[prose: reason]` rule-coverage checker for any repository's `AGENTS.md` or `CLAUDE.md`.
   - [scripts/seal-review.py](scripts/seal-review.py) — Seals a local git diff range into a checksummed review bundle with a standalone verifier.
+  - [scripts/validate-surface.py](scripts/validate-surface.py) — Enforces the `AGENTS.md` text budget, skill routing, script compilation, and leak hygiene.
 
 ---
 
@@ -107,6 +108,7 @@ Every skill works standalone and composes cleanly under `milpa-mode`.
 
 ```bash
 python3 -B scripts/verify-stack.py --controls
+python3 -B scripts/validate-surface.py --controls
 ```
 
 You can also run the standalone helpers directly in any repository:

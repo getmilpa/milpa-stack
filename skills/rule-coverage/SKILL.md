@@ -87,7 +87,7 @@ Ensure [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) 
 ## Anti-Patterns to Refuse
 
 - **Theater gating**: slapping `# @enforces rule-id` onto a script that does not actually check that invariant.
-- **Orphaned gates**: pointing `[gate: scripts/foo.py#id]` to a script that CI never invokes.
+- **Orphaned gates**: pointing a gate tag at a script that CI never invokes.
 - **Word-lawyering**: softening `MUST NOT` into "please try to avoid" just to hide an untagged rule from the checker.
 - **Blanket tags**: pointing 15 unrelated rules to one generic `#all-checks` ID so nobody knows what breaks when it fails.
 - **Leaving stale gate refs**: renaming or deleting a test without updating `AGENTS.md` (caught immediately if coverage runs in CI).

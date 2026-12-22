@@ -110,6 +110,15 @@ When benchmarking agents, prompts, skills, or models:
 
 ---
 
+## Diagnostic Split — INV vs DOM
+
+A red check is not yet a root cause. Classify the broken surface before editing code:
+
+- **INV** is harness and tooling machinery: skill routing, manifests, `AGENTS.md` budgets, hooks, CI workflows, and gate scripts. Repair the instrument, and prove the repair with a negative control, before changing product code.
+- **DOM** is domain logic and contracts: authorization decisions, API payloads, migrations, algorithms, and user-visible edge cases. Patch domain code only after a minimal reproducer fails for that contract.
+
+If both surfaces are red, contain the DOM user impact first, then restore the INV gate so the same fault cannot ship again. See [scripts/validate-surface.py](../scripts/validate-surface.py) for the always-on INV budget, routing, script, and leak checks.
+
 ## Putting the Doctrine to Work
 
 Start with [README.md](../README.md) to install `milpa-stack` into your harness, review how this repository dogfoods these laws in [AGENTS.md](../AGENTS.md), and run `python3 -B scripts/verify-stack.py --controls` after any change.
