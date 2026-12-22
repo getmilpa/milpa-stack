@@ -88,45 +88,44 @@ def _extract_trailing_tags(text: str) -> tuple[str, list[tuple[str, str]], list[
 
 def extract_declared_markers(gate_file: Path) -> set[str]:
     """Return all comment-declared enforcement markers inside gate_file."""
-    markers: set[str] = set()
-    content = gate_file.read_text(encoding="utf-8")
-    for line in content.splitlines():
-        for match in MARKER_DECL_RE.finditer(line):
-            markers.add(match.group(1))
-    return markers
+    text = gate_file.read_text(encoding="utf-8")
+    return {marker for line in text.splitlines() for marker in MARKER_DECL_RE.findall(line)}
 
 
 def _is_continuation_line(line: str, item_indent: int) -> bool:
-    if not line.strip():
+    indent = len(line) - len(line.lstrip(" "))
+    if indent <= item_indent or indent < 2 or not line.strip() or line.lstrip().startswith("#"):
         return False
-    if FENCE_RE.match(line) or HEADING_H2_RE.match(line):
-        return False
-    if line.lstrip().startswith("#"):
-        return False
-    if LIST_ITEM_RE.match(line):
-        return False
-    if TABLE_ROW_RE.match(line) or TABLE_SEP_RE.match(line):
-        return False
-    leading_spaces = len(line) - len(line.lstrip(" "))
-    return leading_spaces > item_indent and leading_spaces >= 2
+    return not any(p.match(line) for p in (FENCE_RE, LIST_ITEM_RE, TABLE_ROW_RE, TABLE_SEP_RE))
 
 
-def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageResult:
-    """Validate rule-coverage tags and bidirectional gate markers."""
-    root_resolved = root.resolve()
-    target = (
-        (root_resolved / "AGENTS.md")
-        if file_path is None
-        else (file_path if file_path.is_absolute() else (root_resolved / file_path))
-    )
-    target_resolved = target.resolve()
-    result = CoverageResult(file_path=target_resolved, root=root_resolved)
+def _record_rule(result: CoverageResult, label: str, lineno: int, text: str) -> None:
+    result.total_rules += 1
+    body, gates, proses = _extract_trailing_tags(text)
+    if not gates and not proses:
+        result.errors.append(
+            f"[rule-coverage] Untagged rule at {label}:{lineno}: "
+            f"must end with [gate: path#id] or [prose: <reason>]"
+        )
+    elif not body.strip():
+        result.errors.append(
+            f"[rule-coverage] Rule at {label}:{lineno} has tags but empty rule body"
+        )
+    else:
+        result.gate_rules += int(bool(gates))
+        result.prose_rules += int(bool(proses))
+        result.referenced_gates.extend((path, key, lineno) for path, key in gates)
 
-    try:
-        target_label = str(target_resolved.relative_to(root_resolved))
-    except ValueError:
-        target_label = str(target_resolved)
 
+def _label(result: CoverageResult) -> str:
+    path = result.file_path
+    return str(path.relative_to(result.root) if path.is_relative_to(result.root) else path)
+
+
+def _read_rules(root: Path, file_path: Path) -> CoverageResult:
+    target_resolved = (root / file_path).resolve()
+    result = CoverageResult(file_path=target_resolved, root=root)
+    target_label = _label(result)
     if not target_resolved.is_file():
         result.errors.append(f"[rule-coverage] Rules file not found: {target_label}")
         return result
@@ -191,26 +190,7 @@ def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageR
                 next_idx += 1
 
             full_item = " ".join(part for part in parts if part)
-            result.total_rules += 1
-
-            body, gates, proses = _extract_trailing_tags(full_item)
-            if not gates and not proses:
-                result.errors.append(
-                    f"[rule-coverage] Untagged rule at {target_label}:{lineno}: "
-                    f"must end with [gate: path#id] or [prose: <reason>]"
-                )
-            elif not body.strip():
-                result.errors.append(
-                    f"[rule-coverage] Rule at {target_label}:{lineno} has tags but empty rule body"
-                )
-            else:
-                if gates:
-                    result.gate_rules += 1
-                    for gate_path, gate_id in gates:
-                        result.referenced_gates.append((gate_path, gate_id, lineno))
-                if proses:
-                    result.prose_rules += 1
-
+            _record_rule(result, target_label, lineno, full_item)
             idx = next_idx
             continue
 
@@ -228,10 +208,12 @@ def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageR
         )
         return result
 
-    declared_by_file: dict[Path, set[str]] = {}
-    claimed_by_file: dict[Path, set[str]] = {}
-    rel_label_by_file: dict[Path, str] = {}
+    return result
 
+
+def _gate_paths(result: CoverageResult):
+    root_resolved = result.root
+    target_label = _label(result)
     for gate_rel, gate_id, lineno in result.referenced_gates:
         gate_candidate = Path(gate_rel)
         if gate_candidate.is_absolute():
@@ -257,35 +239,38 @@ def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageR
             )
             continue
 
-        if gate_resolved not in declared_by_file:
-            try:
-                declared_by_file[gate_resolved] = extract_declared_markers(gate_resolved)
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(
-                    f"[rule-coverage] Unable to read gate file {rel_inside}: {exc}"
-                )
-                declared_by_file[gate_resolved] = set()
-            claimed_by_file[gate_resolved] = set()
-            rel_label_by_file[gate_resolved] = rel_inside
+        yield rel_inside, gate_id, lineno
 
-        if gate_id not in declared_by_file[gate_resolved]:
+
+def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageResult:
+    """Validate rule-coverage tags and bidirectional gate markers."""
+    result = _read_rules(root.resolve(), file_path or Path("AGENTS.md"))
+    declared: dict[str, set[str]] = {}
+    claimed: dict[str, set[str]] = {}
+    label = _label(result)
+    for path, gate_id, lineno in _gate_paths(result):
+        if path not in declared:
+            claimed[path] = set()
+            try:
+                declared[path] = extract_declared_markers(result.root / path)
+            except (OSError, UnicodeDecodeError) as exc:
+                result.errors.append(f"[rule-coverage] Unable to read gate file {path}: {exc}")
+                declared[path] = set()
+        if gate_id not in declared[path]:
             result.errors.append(
-                f"[rule-coverage] Missing '@enforces {gate_id}' marker in {rel_inside} "
-                f"(referenced at {target_label}:{lineno})"
+                f"[rule-coverage] Missing '@enforces {gate_id}' marker in {path} "
+                f"(referenced at {label}:{lineno})"
             )
         else:
-            claimed_by_file[gate_resolved].add(gate_id)
+            claimed[path].add(gate_id)
 
-    result.gate_files_checked = len(declared_by_file)
-
-    for gate_resolved in sorted(declared_by_file, key=lambda p: rel_label_by_file[p]):
-        unclaimed = sorted(declared_by_file[gate_resolved] - claimed_by_file[gate_resolved])
-        for marker in unclaimed:
+    result.gate_files_checked = len(declared)
+    for path in sorted(declared):
+        for marker in sorted(declared[path] - claimed[path]):
             result.errors.append(
                 f"[rule-coverage] Reverse coverage gap: '@enforces {marker}' in "
-                f"{rel_label_by_file[gate_resolved]} is not claimed by any rule in {target_label}"
+                f"{path} is not claimed by any rule in {label}"
             )
-
     return result
 
 

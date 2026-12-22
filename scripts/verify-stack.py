@@ -538,9 +538,7 @@ def check_private_leaks(root: Path, result: VerifyResult) -> None:
     for path in sorted(root_resolved.rglob("*")):
         if any(part in SKIP_DIRS for part in path.relative_to(root_resolved).parts):
             continue
-        if not path.is_file() or path.is_symlink():
-            continue
-        if _is_binary_file(path):
+        if not path.is_file() or path.is_symlink() or _is_binary_file(path):
             continue
 
         rel = str(path.relative_to(root_resolved))
@@ -550,41 +548,34 @@ def check_private_leaks(root: Path, result: VerifyResult) -> None:
             continue
 
         result.stats.files_scanned += 1
-        is_md = path.suffix.lower() == ".md"
+        _check_lines(lines, rel, path.suffix.lower() == ".md", result)
 
-        for idx, line in enumerate(lines):
-            lineno = idx + 1
 
-            for match in UNIX_HOME_RE.finditer(line):
-                username = match.group(1)
-                if is_md and username.lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
+def _check_lines(lines: list[str], rel: str, is_md: bool, result: VerifyResult) -> None:
+    for idx, line in enumerate(lines):
+        lineno = idx + 1
+
+        for pattern, label in ((UNIX_HOME_RE, "Unix home"), (WIN_HOME_RE, "Windows user")):
+            for match in pattern.finditer(line):
+                if is_md and match.group(1).lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
                     continue
                 result.errors.append(
-                    f"[no-private-leaks] Private Unix home path at {rel}:{lineno}: {match.group(0)}"
+                    f"[no-private-leaks] Private {label} path at {rel}:{lineno}: {match.group(0)}"
                 )
 
-            for match in WIN_HOME_RE.finditer(line):
-                username = match.group(1)
-                if is_md and username.lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
+        for secret_name, pattern in SECRET_PATTERNS:
+            if pattern.search(line):
+                result.errors.append(
+                    f"[no-private-leaks] Potential {secret_name} at {rel}:{lineno}"
+                )
+
+        for attr_name, pattern in AI_ATTR_PATTERNS:
+            if pattern.search(line):
+                if is_md and _has_ban_context(lines, idx):
                     continue
                 result.errors.append(
-                    f"[no-private-leaks] Private Windows user path at {rel}:{lineno}: {match.group(0)}"
+                    f"[no-private-leaks] Unauthorized {attr_name} at {rel}:{lineno}"
                 )
-
-            for secret_name, pattern in SECRET_PATTERNS:
-                if pattern.search(line):
-                    result.errors.append(
-                        f"[no-private-leaks] Potential {secret_name} at {rel}:{lineno}"
-                    )
-
-            for attr_name, pattern in AI_ATTR_PATTERNS:
-                if pattern.search(line):
-                    is_bare_trailer = line.lstrip().lower().startswith("co-authored-by:")
-                    if is_md and not (is_bare_trailer and not _has_ban_context(lines, idx)) and _has_ban_context(lines, idx):
-                        continue
-                    result.errors.append(
-                        f"[no-private-leaks] Unauthorized {attr_name} at {rel}:{lineno}"
-                    )
 
 
 def verify_repo(root: Path) -> VerifyResult:

@@ -321,17 +321,12 @@ if __name__ == "__main__":
 
 def _run_git(repo: Path, args: list[str], *, binary: bool = False) -> bytes | str:
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+        ["git", "-C", str(repo), *args], capture_output=True, check=False
     )
     if proc.returncode != 0:
         err_msg = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"git {' '.join(args)} failed: {err_msg or f'exit {proc.returncode}'}")
-    if binary:
-        return proc.stdout
-    return proc.stdout.decode("utf-8", errors="replace")
+    return proc.stdout if binary else proc.stdout.decode("utf-8", errors="replace")
 
 
 def _sha256_file(path: Path) -> str:
@@ -340,6 +335,34 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _git_text(repo: Path, *args: str) -> str:
+    return str(_run_git(repo, list(args))).strip()
+
+
+def _checked_range(repo: Path, base: str, head: str, allow_dirty: bool) -> tuple[str, str, str]:
+    if not repo.is_dir():
+        raise RuntimeError(f"Repository directory does not exist: {repo}")
+
+    if _git_text(repo, "rev-parse", "--is-inside-work-tree") != "true":
+        raise RuntimeError(f"Not a git work tree: {repo}")
+
+    if _git_text(repo, "status", "--porcelain") and not allow_dirty:
+        raise RuntimeError(
+            "Working tree has uncommitted changes; commit or stash first, "
+            "or pass --allow-dirty explicitly."
+        )
+
+    base_sha = _git_text(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
+    head_sha = _git_text(repo, "rev-parse", "--verify", f"{head}^{{commit}}")
+    return base_sha, head_sha, _git_text(repo, "merge-base", base_sha, head_sha)
+
+
+def _binary_diff(repo: Path, *revisions: str) -> bytes:
+    patch = _run_git(repo, ["diff", "--binary", "--full-index", *revisions], binary=True)
+    assert isinstance(patch, bytes)
+    return patch
 
 
 def seal_review(
@@ -351,39 +374,12 @@ def seal_review(
     allow_dirty: bool = False,
 ) -> Path:
     repo_resolved = repo.resolve()
-    if not repo_resolved.is_dir():
-        raise RuntimeError(f"Repository directory does not exist: {repo_resolved}")
-
-    inside = str(_run_git(repo_resolved, ["rev-parse", "--is-inside-work-tree"])).strip()
-    if inside != "true":
-        raise RuntimeError(f"Not a git work tree: {repo_resolved}")
-
-    porcelain = str(_run_git(repo_resolved, ["status", "--porcelain"])).strip()
-    if porcelain and not allow_dirty:
-        raise RuntimeError(
-            "Working tree has uncommitted changes; commit or stash first, "
-            "or pass --allow-dirty explicitly."
-        )
-
-    base_sha = str(_run_git(repo_resolved, ["rev-parse", "--verify", f"{base}^{{commit}}"])).strip()
-    head_sha = str(_run_git(repo_resolved, ["rev-parse", "--verify", f"{head}^{{commit}}"])).strip()
-    merge_base = str(_run_git(repo_resolved, ["merge-base", base_sha, head_sha])).strip()
+    base_sha, head_sha, merge_base = _checked_range(repo_resolved, base, head, allow_dirty)
     rev_range = f"{merge_base}..{head_sha}"
-
-    diff_bytes = _run_git(
-        repo_resolved,
-        ["diff", "--binary", "--full-index", rev_range],
-        binary=True,
-    )
-    assert isinstance(diff_bytes, bytes)
-
-    commit_count = str(_run_git(repo_resolved, ["rev-list", "--count", rev_range])).strip()
-    commit_log = str(
-        _run_git(
-            repo_resolved,
-            ["log", "--reverse", "--stat", "--format=fuller", rev_range],
-        )
-    )
+    diff_bytes = _binary_diff(repo_resolved, rev_range)
+    commit_count = _git_text(repo_resolved, "rev-list", "--count", rev_range)
+    log_args = ["log", "--reverse", "--stat", "--format=fuller", rev_range]
+    commit_log = str(_run_git(repo_resolved, log_args))
 
     out_resolved = out.resolve()
     out_resolved.mkdir(parents=True, exist_ok=True)
