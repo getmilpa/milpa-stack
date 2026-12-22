@@ -50,7 +50,7 @@ Prompt: `/milpa-mode Release v1.4.0 to npm and verify live installation.`
 - **Reproducible P0 defect during broad work:** stop fan-out immediately and drop to a minimal reproducer ([`shift-left`](../../skills/shift-left/SKILL.md)).
 - **Target module already above complexity budget:** land a separate `ratchet-cut` commit before adding feature code ([`ratchet`](../../skills/ratchet/SKILL.md)).
 - **Green check without a negative control:** run a single-fault mutation before trusting the verdict ([`principle-mutate`](../../skills/principle-mutate/SKILL.md)).
-- **Missing identity/signing or push before LGTM:** stop and report the blocker rather than bypassing controls.
+- **Missing identity/signing or push before APPROVED:** stop and report the blocker rather than bypassing controls.
 
 ## Invocation Syntax by Harness
 

@@ -44,7 +44,7 @@ Cursor Agent mode and Background Agents support spawning clean subagents or para
 
 1. **Maker session:** implement changes on a topic branch, run shift-left tests and negative controls ([`frame-check-control`](../../skills/frame-check-control/SKILL.md)), and seal a local bundle with [`scripts/seal-review.py`](../../scripts/seal-review.py).
 2. **Fresh Auditor subagent / new chat:** start a clean read-only review context with **zero Maker chat history**, attach only the sealed bundle (`REVIEW.md`, `SHA256SUMS`, diff) and the [Sealed Audit playbook](../../skills/milpa-mode/playbooks/sealed-audit.md).
-3. **Gate external actions on LGTM:** do not push branches, open PRs, or run [`safe-release`](../../skills/safe-release/SKILL.md) until the Auditor confirms checksums, runs controls, and replies **LGTM** on the exact sealed SHA.
+3. **Gate external actions on APPROVED:** do not push branches, open PRs, or run [`safe-release`](../../skills/safe-release/SKILL.md) until the Auditor confirms checksums, runs controls, and replies **APPROVED** on the exact sealed SHA.
 
 ## Keeping Multi-IDE Teams Aligned
 

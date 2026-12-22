@@ -9,17 +9,25 @@ Verification commands:
 ```bash
 python3 -B scripts/verify-rule-coverage.py
 python3 -B scripts/verify-stack.py --controls
+python3 -B scripts/validate-surface.py --controls
 ```
 
 ## Repository Integrity & Automated Gates
 
-- Every normative list item after the first `##` heading in `AGENTS.md` must end with `[gate: path#id]` or `[prose: <reason>]`, every referenced gate marker must exist in both directions, and zero Markdown tables may appear after the first `##` heading. [gate: scripts/verify-rule-coverage.py#rule-coverage]
-- Root `plugin.json`, `.claude-plugin/plugin.json`, and `.cursor-plugin/plugin.json` must be valid JSON with matching `name`, `version`, `license`, `homepage`, and `repository` fields plus required harness metadata. [gate: scripts/verify-stack.py#manifest-parity]
+- Every list item and standalone directive after the first `##` heading in `AGENTS.md` must end with `[gate: path#id]` or `[prose: <reason>]`, every referenced gate marker must exist in both directions, and zero Markdown tables may appear after the first `##` heading. [gate: scripts/verify-rule-coverage.py#rule-coverage]
+- All three plugin manifests must have valid JSON and matching `name`, `version`, `license`, `homepage`, and `repository` fields plus required harness metadata. [gate: scripts/verify-stack.py#manifest-parity]
 - Every `skills/*/SKILL.md` must start with valid YAML frontmatter containing a lowercase hyphenated `name` matching its directory name and a non-empty `description`. [gate: scripts/verify-stack.py#skill-frontmatter]
 - Every `skills/*/SKILL.md` that declares `disable-model-invocation: true` must ship a sibling `agents/openai.yaml` setting `allow_implicit_invocation: false`. [gate: scripts/verify-stack.py#codex-policy-parity]
 - Every relative Markdown link across `README.md`, `AGENTS.md`, `docs/**/*.md`, and `skills/**/*.md` must resolve to an existing file inside the repository root. [gate: scripts/verify-stack.py#markdown-links]
 - No repository text file may leak private workstation home paths, credential or secret tokens, or unauthorized AI commit attribution outside explicit ban documentation. [gate: scripts/verify-stack.py#no-private-leaks]
 - Every check in `scripts/verify-stack.py` must be calibrated by single-fault negative controls via `python3 -B scripts/verify-stack.py --controls` running in an isolated temporary copy with zero writes to the live working tree. [gate: scripts/verify-stack.py#negative-controls]
+- `scripts/seal-review.py` must seal a disposable git range into `REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`, and the generated verifier must pass `verify-bundle.py --controls`. [gate: scripts/verify-stack.py#seal-bundle-layout]
+- `docs/harness/codex.md` must list exactly the skills whose `agents/openai.yaml` sets `allow_implicit_invocation: false`. [gate: scripts/verify-stack.py#codex-doc-parity]
+- `AGENTS.md` must stay within 39 lines and 5,123 bytes. [gate: scripts/validate-surface.py#agents-budget]
+- Every `skills/<name>/SKILL.md` must have valid frontmatter and be referenced by the `milpa-mode` router, with skill manifests that declare skills pointing at `./skills/`. [gate: scripts/validate-surface.py#orphan-skills]
+- Check Python and shell syntax under `scripts/` and resolve script references in guides and skills. Validate tracked hook scripts, Git hook permissions and local hook commands without running them. [gate: scripts/validate-surface.py#script-surface] [gate: scripts/validate-surface.py#hook-surface]
+- Surface scans must report zero private workstation paths and zero secret-token patterns. [gate: scripts/validate-surface.py#surface-leaks]
+- Exercise every surface check with a single fault in an isolated copy via `python3 -B scripts/validate-surface.py --controls`. Keep the working tree clean. [gate: scripts/validate-surface.py#surface-controls]
 
 ## Authoring, Workflow & Epistemic Standards
 

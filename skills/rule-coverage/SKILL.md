@@ -17,7 +17,7 @@ Instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`) routinely grow i
 
 ## The Tagging Contract
 
-Every normative rule statement (containing `MUST`, `MUST NOT`, `NEVER`, `ALWAYS`, `REQUIRED`, or `DO NOT`) in tracked instruction files MUST end with **exactly one** classification tag:
+Every normative rule statement (containing `MUST`, `MUST NOT`, `NEVER`, `ALWAYS`, `REQUIRED`, or `DO NOT`) in tracked instruction files MUST end with **at least one** classification tag:
 
 ### 1. Automated Gate — `[gate: path#id]`
 
@@ -53,12 +53,14 @@ When a rule cannot yet be automated (or depends on human judgment), state it hon
 
 ### 1. Audit Existing Rules
 
-Run [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) (check `--help` for target path flags) against `AGENTS.md` / `CLAUDE.md`:
+Run [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) against `AGENTS.md`, or against several rule files with `--files AGENTS.md CLAUDE.md` (default: `AGENTS.md`):
 
 - Flags every normative rule missing a valid `[gate: path#id]` or `[prose: reason]` tag.
 - Verifies every `[gate: path#id]` resolves to an existing file on disk.
 - Verifies the target file actually contains `@enforces <id>`.
-- Prints the **enforcement ratio** (`gated rules / total normative rules`) so the team sees real coverage.
+- Reports the total, gated and prose rule counts and the number of gate files checked.
+
+Audit files that share a gate in the same command. The checker groups claims by the resolved script path and marker ID, then reports each unclaimed marker once. A marker in a different script cannot satisfy a claim.
 
 ### 2. Upgrade High-Risk Prose Into Gates
 
@@ -87,7 +89,7 @@ Ensure [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) 
 ## Anti-Patterns to Refuse
 
 - **Theater gating**: slapping `# @enforces rule-id` onto a script that does not actually check that invariant.
-- **Orphaned gates**: pointing `[gate: scripts/foo.py#id]` to a script that CI never invokes.
+- **Orphaned gates**: pointing a gate tag at a script that CI never invokes.
 - **Word-lawyering**: softening `MUST NOT` into "please try to avoid" just to hide an untagged rule from the checker.
 - **Blanket tags**: pointing 15 unrelated rules to one generic `#all-checks` ID so nobody knows what breaks when it fails.
 - **Leaving stale gate refs**: renaming or deleting a test without updating `AGENTS.md` (caught immediately if coverage runs in CI).

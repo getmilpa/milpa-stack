@@ -1,6 +1,6 @@
 ---
 name: sealed-review
-description: "Freezes a local branch into a self-contained, SHA-256 verified review bundle with REVIEW.md, exact diffs, executable verification, and negative controls for independent auditing before push or release. Use when sealing work for handoff or independently auditing a review bundle."
+description: "Freezes a local branch into a self-contained, SHA-256 verified review bundle with REVIEW.md, per-commit patches, total.diff, commits.txt, a standalone verifier, and negative controls. Use when sealing work for handoff or independently auditing a review bundle."
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 > **Audit the exact frozen artifact that will ship — never a moving working tree or a verbal summary.**
 
-A Sealed Review Bundle creates a cryptographic, self-contained handoff package between a **Maker** (who implements and seals on a local branch) and an **Auditor** (who independently verifies every line and authorizes push, PR, or release). Because every artifact is hashed and tied to an exact git commit SHA, nothing can drift silently between build and review.
+A Sealed Review Bundle creates a cryptographic, self-contained handoff package between a **Maker** (who implements and seals on a local branch) and an **Auditor** (who independently verifies every line and authorizes push, PR, or release). Every artifact is hashed and tied to an exact git commit SHA, so nothing can drift silently between build and review.
 
 ## When to Use
 
@@ -18,82 +18,77 @@ A Sealed Review Bundle creates a cryptographic, self-contained handoff package b
 
 ## Bundle Anatomy
 
-Create the bundle **outside tracked repository files** (e.g., an ephemeral staging path or ignored bundle directory) so the repository working tree remains 100% clean:
+Create the bundle **outside tracked repository files** (an ephemeral staging path or ignored bundle directory) so the working tree stays clean. [scripts/seal-review.py](../../scripts/seal-review.py) writes this layout:
 
 ```text
 <bundle-dir>/
-├── REVIEW.md          # Scope, base SHA, frozen HEAD SHA, risk surface, receipts, open questions
-├── diffs/             # Exact `git diff <base>..<head>` plus per-area patches & commit log
-├── verify             # Executable script reproducing all build, lint, and test checks on frozen HEAD
-├── controls           # Executable single-fault negative controls proving `verify` catches regressions
-└── SHA256SUMS         # SHA-256 checksums covering every file in the bundle
+├── REVIEW.md                      # Repo, base/head SHAs, commit count, file stat, verification commands
+├── diffs/<nn>-<short-sha>.patch   # One binary-safe patch per commit, chronological order
+├── total.diff                     # Exact binary-safe diff for merge-base(base, head)..head
+├── commits.txt                    # Exact commit metadata and log
+├── verify-bundle.py               # Standalone checksum, leak, and attribution verifier
+└── SHA256SUMS                     # SHA-256 checksums covering every bundle artifact
 ```
 
-Use [scripts/seal-review.py](../../scripts/seal-review.py) (run `--help` for flags) to assemble the manifest metadata and generate `SHA256SUMS` deterministically.
+`verify-bundle.py --controls` is the executable negative-control mode. There is no separate `verify` or `controls` script.
 
 ## Core Procedure
 
 ### Maker Side — Sealing a Frozen Branch
 
-1. **Freeze the branch**: ensure `git status --porcelain` is empty, all commits are on the local feature branch, and `HEAD` is the exact revision to audit. Do **not** push.
-2. **Export exact diffs**: capture `git diff <base-sha>..<head-sha>` and `git log --stat <base-sha>..<head-sha>` into `diffs/`.
-3. **Author `REVIEW.md`**: record exact `base` SHA, `head` SHA, branch name, summary of changes, structural ratchet receipts (if applicable), risk surface, and verification commands.
-4. **Write executable `verify` and `controls`**:
-   - `verify` checks out or archives the frozen `head` SHA into a disposable temp directory and executes the full required validation ladder with **0 writes** to the live repo ([fail-closed](../fail-closed/SKILL.md)).
-   - `controls` injects single-fault mutations into disposable copies and proves `verify` (or targeted gates) rejects each fault for the expected reason ([frame-check-control](../frame-check-control/SKILL.md)).
-5. **Seal with checksums**: run [scripts/seal-review.py](../../scripts/seal-review.py) to write `SHA256SUMS` covering all bundle files.
-6. **Self-test the sealed bundle**: execute `sha256sum -c SHA256SUMS`, `./verify`, and `./controls` from the bundle directory. Once sealed, **do not edit the branch**; any change invalidates the seal and requires a fresh bundle revision (`v2`, `v3`, ...).
+1. **Freeze the branch**: ensure `git status --porcelain` is empty, the range from the merge base to the head contains at least one commit, and `HEAD` is the exact revision to audit. Do **not** push.
+2. **Seal the range**: run `python3 -B scripts/seal-review.py --base <base-ref> --out <bundle-dir>`. A range with zero commits fails before the script writes any files. A valid range produces `REVIEW.md`, one `diffs/<nn>-<short-sha>.patch` per commit, `total.diff`, `commits.txt`, `verify-bundle.py`, and `SHA256SUMS`.
+3. **Self-test the sealed bundle**: from the bundle directory, run `python3 -B verify-bundle.py --controls`. Once sealed, **do not edit the branch**; any change invalidates the seal and requires a fresh bundle revision.
 
 ### Auditor Side — Independent Verification
 
-1. **Verify bundle integrity**: run `sha256sum -c SHA256SUMS` and confirm zero missing, extra, or altered files.
-2. **Verify git parity**: confirm `git rev-parse <branch>` equals `head` SHA in `REVIEW.md`, and `git diff <base>..<head>` matches `diffs/` byte-for-byte.
-3. **Read every diff line-by-line**: inspect all hunks in `diffs/` directly. Treat `REVIEW.md` as an index, never as proof.
-4. **Execute `verify` and `controls` independently**: run both scripts yourself (never rely on screenshots or pasted Maker logs) and inspect failure messages on every negative control.
+1. **Verify bundle integrity**: run `python3 -B verify-bundle.py` and confirm every file listed in `SHA256SUMS` matches, including `REVIEW.md`, `diffs/*.patch`, `total.diff`, `commits.txt`, and `verify-bundle.py`.
+2. **Verify git parity**: confirm the head SHA in `REVIEW.md` matches the frozen commit, and `total.diff` matches `git diff --binary --full-index <merge-base>..<head>` byte-for-byte.
+3. **Read every diff line-by-line**: inspect `total.diff` and each per-commit patch. Treat `REVIEW.md` as an index, never as proof.
+4. **Execute the verifier independently**: run `python3 -B verify-bundle.py --controls` yourself. Never rely on screenshots or pasted Maker logs.
 5. **Emit explicit verdict**:
-   - `LGTM`: record exact verified `head` SHA and `SHA256SUMS` digest; push, PR, or release is now authorized.
+   - `APPROVED`: record the exact verified head SHA and `SHA256SUMS` digest; push, PR, or release is now authorized.
    - `CHANGES_REQUESTED`: list concrete `file:line` findings and broken invariants. Do not approve partial fixes; require a freshly sealed bundle.
+   - `BLOCKED`: the audit cannot proceed (checksum mismatch, dirty tree, missing controls, or a fail-open boundary). Do not approve.
 
 ## Minimum `REVIEW.md` & Auditor Verification Commands
 
-Every `REVIEW.md` MUST include exact immutable coordinates so the Auditor can verify parity mechanically:
+Every `REVIEW.md` includes the immutable coordinates the Auditor checks mechanically:
 
 ```markdown
-# Review Bundle — <short-title>
-- Branch: `<local-branch-name>`
+# Review Bundle
+- Repo: `<repo-name>`
 - Base SHA: `<40-char-base-sha>`
-- Frozen HEAD SHA: `<40-char-head-sha>`
-- Risk Surface: <auth / schema / API / build / docs>
-- Receipts: <ratchet deltas, D³ verdicts, zero-write git status confirmation>
-- Open Questions: <explicit decisions or "None">
+- Head SHA: `<40-char-head-sha>`
+- Commit count: `<n>`
+- File stat: `<git diff --stat summary>`
+- Verification commands: `sha256sum -c SHA256SUMS`, `python3 -B verify-bundle.py --controls`
 ```
 
 Standard Auditor verification sequence run from inside `<bundle-dir>`:
 
 ```bash
 sha256sum -c SHA256SUMS
-diff -u diffs/full.patch <(git -C "$REPO_DIR" diff "<base-sha>..<head-sha>")
-./verify
-./controls
+python3 -B verify-bundle.py
+python3 -B verify-bundle.py --controls
 ```
 
 ## Verification Checklist
 
-- [ ] Repository working tree is clean (`git status --porcelain` empty) and branch is not prematurely pushed.
-- [ ] `REVIEW.md` pins exact `base` and `head` commit SHAs matching local git history.
-- [ ] `SHA256SUMS` verifies cleanly (`sha256sum -c SHA256SUMS` exits `0`) with all bundle files covered.
-- [ ] Bundle `diffs/` matches `git diff <base>..<head>` byte-for-byte.
-- [ ] `verify` passes against the frozen commit with 0 collateral writes to the live repo.
-- [ ] `controls` demonstrates at least one single-fault regression caught for the expected reason.
-- [ ] Auditor read every diff hunk line-by-line before issuing `LGTM`.
+- [ ] Repository working tree is clean (`git status --porcelain` empty) and the branch is not prematurely pushed.
+- [ ] `REVIEW.md` pins exact base and head commit SHAs, the commit count, the file stat, and the verification commands.
+- [ ] `SHA256SUMS` covers `REVIEW.md`, every `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, and `verify-bundle.py`.
+- [ ] `total.diff` matches `git diff --binary --full-index <merge-base>..<head>` byte-for-byte.
+- [ ] `verify-bundle.py --controls` rejects each single-fault mutation for the expected reason.
+- [ ] Auditor read every diff hunk line-by-line before issuing `APPROVED`.
 
 ## Anti-Patterns to Refuse
 
 - **Post-seal silent edits**: amending a commit or tweaking a file after `SHA256SUMS` was generated without resealing.
-- **Unanchored bundles**: `REVIEW.md` referencing branch names (`main..feature`) without immutable 40-character commit SHAs.
+- **Unanchored bundles**: `REVIEW.md` referencing branch names without immutable 40-character commit SHAs.
 - **Prose-only sign-off**: approving from `REVIEW.md` summaries without reading the actual diff hunks.
-- **Non-executable or live-mutating `verify`**: scripts that assume dirty local env state or mutate tracked repo files.
-- **Missing `controls`**: shipping a `verify` script with no proof that it fails when invariants break.
+- **Missing negative controls**: trusting a bundle whose `verify-bundle.py --controls` run was skipped.
+- **Documented layout that the sealer does not write**: describing `verify` / `controls` executables or a `diffs/` tree that `seal-review.py` does not emit.
 
 ## Related Doctrine & Skills
 

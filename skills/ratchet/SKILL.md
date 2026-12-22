@@ -11,7 +11,7 @@ Codebases rot through "just 25 more lines" appended to already-loaded files. The
 
 ## When to Use
 
-- Before adding a feature or non-trivial branch to a file that is already heavy (e.g., `> 300` lines, a function `> 50` lines, deep nesting `>= 4`, or duplicated logic blocks).
+- Before adding a feature or non-trivial branch to a heavy module: file `> 300` lines, or a function `> 50` lines, or cyclomatic complexity `> 10`.
 - Before refactoring a hot module where reviewers need to separate cleanup from behavioral changes.
 - Whenever repeated bug fixes cluster in the same large file or monolithic function.
 

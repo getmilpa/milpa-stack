@@ -31,8 +31,30 @@ Record the exact fast commands — every rule gate in Step 3 references executab
 
 Follow [decision-ledger](../decision-ledger/SKILL.md) to create three minimal, version-controlled tracking surfaces:
 
-1. `.decisions/README.md` — concise index and template (`Context`, `Decision`, `Consequences`, `Verification Gate`) for non-trivial architecture or contract choices (`0001-<slug>.md`).
-2. `.evidence/README.md` — convention for verification logs, benchmark snapshots, and negative-control proof (`YYYY-MM-DD-<topic>.md`) with zero secrets or private machine paths.
+1. `.decisions/README.md` — index of architecture decisions. Each record is `.decisions/NNNN-slug.md` and uses the decision-ledger template exactly:
+
+```markdown
+# NNNN: Short Decision Title
+
+- **Date:** YYYY-MM-DD
+- **Status:** accepted | proposed | superseded-by NNNN
+- **Related Evidence:** `.evidence/NNNN-slug.md`
+
+## Context
+The concrete technical constraint or problem forcing a choice.
+
+## Decision
+What we chose, stated clearly enough to enforce.
+
+## Rejected Alternatives
+- **Option A:** Why it was rejected (measured limitation or concrete trade-off).
+- **Option B:** Why it was rejected.
+
+## Consequences and Revisit Trigger
+What becomes harder or easier, and what observable event would justify revisiting this decision.
+```
+
+2. `.evidence/README.md` — convention for verification logs, benchmark snapshots, and negative-control proof as `.evidence/NNNN-slug.md`, with zero secrets or private machine paths.
 3. `HANDOFF.md` at repository root — single active status sheet using this minimal structure:
 
 ```markdown

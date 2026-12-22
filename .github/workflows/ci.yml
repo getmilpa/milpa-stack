@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify rule coverage
+        run: python3 -B scripts/verify-rule-coverage.py
+
+      - name: Verify stack with negative controls
+        run: python3 -B scripts/verify-stack.py --controls
+
+      - name: Validate surface with negative controls
+        run: python3 -B scripts/validate-surface.py --controls
+
+      - name: Seal a disposable repository and verify the bundle
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          repo="$tmp/repo"
+          bundle="$tmp/bundle"
+          git init -q -b main "$repo"
+          git -C "$repo" config user.email "ci@example.com"
+          git -C "$repo" config user.name "CI Seal"
+          git -C "$repo" config commit.gpgsign false
+          printf 'seed\n' > "$repo/README.md"
+          git -C "$repo" add README.md
+          git -C "$repo" commit -m "Initial commit"
+          base="$(git -C "$repo" rev-parse HEAD)"
+          printf 'feature\n' > "$repo/feature.txt"
+          git -C "$repo" add feature.txt
+          git -C "$repo" commit -m "Add feature note"
+          python3 -B scripts/seal-review.py --repo "$repo" --base "$base" --out "$bundle"
+          test -f "$bundle/REVIEW.md"
+          test -f "$bundle/total.diff"
+          test -f "$bundle/commits.txt"
+          test -f "$bundle/verify-bundle.py"
+          test -f "$bundle/SHA256SUMS"
+          test -d "$bundle/diffs"
+          python3 -B "$bundle/verify-bundle.py" --controls

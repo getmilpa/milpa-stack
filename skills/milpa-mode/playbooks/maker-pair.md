@@ -13,8 +13,8 @@ High-risk changes, multi-file features, security-sensitive fixes, releases, or a
 
 | Role | Owns | Strictly Forbidden |
 |---|---|---|
-| **Maker (Builder)** | Code edits, tests, local commits, sealed bundle generation, pushing/PR *only after LGTM* | Self-approving, pushing before `LGTM`, mutating branch while audit is active |
-| **Auditor (Verifier)** | Bundle verification, independent execution of `verify` & `controls`, line-by-line diff review, `LGTM` / `REJECT` verdict | Editing production code, amending commits, pushing, opening PRs, relaxing thresholds |
+| **Maker (Builder)** | Code edits, tests, local commits, sealed bundle generation, pushing/PR *only after APPROVED* | Self-approving, pushing before `APPROVED`, mutating branch while audit is active |
+| **Auditor (Verifier)** | Bundle verification, independent execution of `verify-bundle.py --controls`, line-by-line diff review, `APPROVED` / `CHANGES_REQUESTED` / `BLOCKED` verdict | Editing production code, amending commits, pushing, opening PRs, relaxing thresholds |
 
 Choose the transport matching your runtime harness:
 - **Antigravity:** Termita pair or read-only review subagent ([docs/harness/antigravity.md](../../../docs/harness/antigravity.md)).
@@ -36,27 +36,27 @@ Choose the transport matching your runtime harness:
 ### 3. Maker Freezes Branch and Seals the Review Bundle
 Apply [sealed-review](../../sealed-review/SKILL.md) using [seal-review.py](../../../scripts/seal-review.py):
 - Freeze the branch at an exact commit SHA — perform zero commits, rebases, or amends while the audit runs.
-- Generate the self-contained bundle (`REVIEW.md`, exact patch/diff, `SHA256SUMS`, `verify`, negative `controls`) in a review directory outside tracked source paths (or explicitly git-ignored).
+- Generate the self-contained bundle (`REVIEW.md`, `diffs/<nn>-<short-sha>.patch`, `total.diff`, `commits.txt`, `verify-bundle.py`, `SHA256SUMS`) in a review directory outside tracked source paths (or explicitly git-ignored).
 - Send the Auditor a concise, self-contained freeze handoff:
 
 ```text
 Audit request — Frozen branch ready
 Repo:     <repo path>
 Range:    <base-ref>..<frozen-HEAD-SHA>
-Bundle:   <bundle dir> (includes SHA256SUMS, REVIEW.md, diff, verify, controls)
-Playbook: Run sealed-audit.md; return LGTM or REJECT pinned to this SHA.
+Bundle:   <bundle dir> (REVIEW.md, diffs/, total.diff, commits.txt, verify-bundle.py, SHA256SUMS)
+Playbook: Run sealed-audit.md; return APPROVED, CHANGES_REQUESTED, or BLOCKED pinned to this SHA.
 ```
 
 ### 4. Auditor Executes Sealed Audit
 - Auditor runs [sealed-audit.md](./sealed-audit.md) end-to-end without skipping checksums, `controls`, or hunk inspection.
-- Auditor returns an unambiguous verdict: `LGTM` (pinned to exact SHA + `SHA256SUMS`) or `REJECT` (exact blocking defects with `file:line` and reproduction evidence).
+- Auditor returns an unambiguous verdict: `APPROVED` (pinned to exact SHA + `SHA256SUMS`), `CHANGES_REQUESTED` (exact defects with `file:line` and reproduction evidence), or `BLOCKED` (the audit cannot proceed).
 
 ### 5. Fix Loop or Authorized Push
-- **On `REJECT`:** Maker fixes every blocking defect on a new commit, re-runs local checks, regenerates a fresh sealed bundle with updated `SHA256SUMS`, freezes the new SHA, and requests re-audit.
-- **On `LGTM`:** Maker verifies `git rev-parse HEAD` still equals the exact audited SHA, then pushes, opens the PR, or proceeds to [safe-release.md](./safe-release.md).
+- **On `CHANGES_REQUESTED` or `BLOCKED`:** Maker fixes every blocking defect on a new commit, re-runs local checks, regenerates a fresh sealed bundle with updated `SHA256SUMS`, freezes the new SHA, and requests re-audit.
+- **On `APPROVED`:** Maker verifies `git rev-parse HEAD` still equals the exact audited SHA, then pushes, opens the PR, or proceeds to [safe-release.md](./safe-release.md).
 
 ## Stop Conditions & Anti-Patterns
 
-- **Stop and re-audit** if even a single comment or formatting edit lands after `LGTM` — unreviewed bytes never ship.
+- **Stop and re-audit** if even a single comment or formatting edit lands after `APPROVED` — unreviewed bytes never ship.
 - **Never** let the Maker grade its own bundle or ask the Auditor to skip `controls` or diff inspection.
 - **Never** run two Makers writing to overlapping files in the same working tree.

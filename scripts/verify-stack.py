@@ -8,6 +8,8 @@ Verifies:
   - Relative Markdown link resolution across README.md, AGENTS.md, docs/**, skills/**
   - AGENTS.md rule-coverage parity via verify-rule-coverage.py
   - Zero private home paths, secret tokens, or unauthorized AI commit attribution
+  - Seal and verify a disposable Git range, including a binary change
+  - Codex documentation matches the skills requiring explicit invocation
   - --controls mode running single-fault negative controls in an isolated temp copy
 """
 
@@ -20,6 +22,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -106,6 +109,7 @@ class VerifyStats:
 class VerifyResult:
     root: Path
     stats: VerifyStats = field(default_factory=VerifyStats)
+    explicit_skills: set[str] = field(default_factory=set)
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -365,59 +369,38 @@ def check_skills(root: Path, result: VerifyResult) -> None:
                 f"[skill-frontmatter] Missing non-empty 'description' in {rel_dir}/SKILL.md"
             )
 
-        openai_yaml = skill_dir / "agents" / "openai.yaml"
-        disable_raw = frontmatter.get("disable-model-invocation")
-        disable_model = False
-        if disable_raw is not None:
-            lowered = disable_raw.strip().lower()
-            if lowered == "true":
-                disable_model = True
-            elif lowered != "false":
-                result.errors.append(
-                    f"[codex-policy-parity] Invalid boolean 'disable-model-invocation: {disable_raw}' "
-                    f"in {rel_dir}/SKILL.md"
-                )
+        _check_invocation(skill_dir, frontmatter, result)
 
-        if disable_model:
-            result.stats.codex_guarded_skills += 1
-            if not openai_yaml.is_file():
-                result.errors.append(
-                    f"[codex-policy-parity] {rel_dir}/SKILL.md sets disable-model-invocation: true "
-                    f"but {rel_dir}/agents/openai.yaml is missing"
-                )
-                continue
 
-            try:
-                yaml_lines = openai_yaml.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(
-                    f"[codex-policy-parity] Unable to read {rel_dir}/agents/openai.yaml: {exc}"
-                )
-                continue
+def _check_invocation(skill: Path, fields: dict[str, str], result: VerifyResult) -> None:
+    """Use the same policy read for the skill check and the documentation inventory."""
+    path = skill / "agents" / "openai.yaml"
+    rel = f"skills/{skill.name}/agents/openai.yaml"
+    flag = fields.get("disable-model-invocation", "false").strip().lower()
+    if flag not in {"true", "false"}:
+        result.errors.append(f"[codex-policy-parity] Invalid disable-model-invocation in {skill.name}")
+        return
+    if flag == "true":
+        result.stats.codex_guarded_skills += 1
+    elif not path.is_file():
+        return
 
-            found_values: list[str] = []
-            for ln in yaml_lines:
-                m = ALLOW_IMPLICIT_RE.match(ln)
-                if m:
-                    found_values.append(m.group(1).lower())
-
-            if not found_values or any(val != "false" for val in found_values):
-                result.errors.append(
-                    f"[codex-policy-parity] {rel_dir}/agents/openai.yaml must set "
-                    f"'allow_implicit_invocation: false' to match disable-model-invocation: true"
-                )
-        elif openai_yaml.is_file():
-            try:
-                content = openai_yaml.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                result.errors.append(
-                    f"[codex-policy-parity] Unable to read {rel_dir}/agents/openai.yaml: {exc}"
-                )
-                continue
-            if not content.strip():
-                result.errors.append(
-                    f"[codex-policy-parity] Empty {rel_dir}/agents/openai.yaml"
-                )
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[codex-policy-parity] Unable to read {rel}: {exc}")
+        return
+    values = [
+        match.group(1).lower()
+        for line in content.splitlines()
+        if (match := ALLOW_IMPLICIT_RE.match(line))
+    ]
+    if not content.strip() or len(values) > 1:
+        result.errors.append(f"[codex-policy-parity] Empty or ambiguous policy in {rel}")
+    elif values == ["false"]:
+        result.explicit_skills.add(skill.name)
+    elif flag == "true":
+        result.errors.append(f"[codex-policy-parity] {rel} must set allow_implicit_invocation: false")
 
 
 def _strip_fenced_blocks(lines: list[str]) -> list[tuple[int, str]]:
@@ -538,9 +521,7 @@ def check_private_leaks(root: Path, result: VerifyResult) -> None:
     for path in sorted(root_resolved.rglob("*")):
         if any(part in SKIP_DIRS for part in path.relative_to(root_resolved).parts):
             continue
-        if not path.is_file() or path.is_symlink():
-            continue
-        if _is_binary_file(path):
+        if not path.is_file() or path.is_symlink() or _is_binary_file(path):
             continue
 
         rel = str(path.relative_to(root_resolved))
@@ -550,41 +531,34 @@ def check_private_leaks(root: Path, result: VerifyResult) -> None:
             continue
 
         result.stats.files_scanned += 1
-        is_md = path.suffix.lower() == ".md"
+        _check_lines(lines, rel, path.suffix.lower() == ".md", result)
 
-        for idx, line in enumerate(lines):
-            lineno = idx + 1
 
-            for match in UNIX_HOME_RE.finditer(line):
-                username = match.group(1)
-                if is_md and username.lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
+def _check_lines(lines: list[str], rel: str, is_md: bool, result: VerifyResult) -> None:
+    for idx, line in enumerate(lines):
+        lineno = idx + 1
+
+        for pattern, label in ((UNIX_HOME_RE, "Unix home"), (WIN_HOME_RE, "Windows user")):
+            for match in pattern.finditer(line):
+                if is_md and match.group(1).lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
                     continue
                 result.errors.append(
-                    f"[no-private-leaks] Private Unix home path at {rel}:{lineno}: {match.group(0)}"
+                    f"[no-private-leaks] Private {label} path at {rel}:{lineno}: {match.group(0)}"
                 )
 
-            for match in WIN_HOME_RE.finditer(line):
-                username = match.group(1)
-                if is_md and username.lower() in PLACEHOLDER_USERS and _has_ban_context(lines, idx):
+        for secret_name, pattern in SECRET_PATTERNS:
+            if pattern.search(line):
+                result.errors.append(
+                    f"[no-private-leaks] Potential {secret_name} at {rel}:{lineno}"
+                )
+
+        for attr_name, pattern in AI_ATTR_PATTERNS:
+            if pattern.search(line):
+                if is_md and _has_ban_context(lines, idx):
                     continue
                 result.errors.append(
-                    f"[no-private-leaks] Private Windows user path at {rel}:{lineno}: {match.group(0)}"
+                    f"[no-private-leaks] Unauthorized {attr_name} at {rel}:{lineno}"
                 )
-
-            for secret_name, pattern in SECRET_PATTERNS:
-                if pattern.search(line):
-                    result.errors.append(
-                        f"[no-private-leaks] Potential {secret_name} at {rel}:{lineno}"
-                    )
-
-            for attr_name, pattern in AI_ATTR_PATTERNS:
-                if pattern.search(line):
-                    is_bare_trailer = line.lstrip().lower().startswith("co-authored-by:")
-                    if is_md and not (is_bare_trailer and not _has_ban_context(lines, idx)) and _has_ban_context(lines, idx):
-                        continue
-                    result.errors.append(
-                        f"[no-private-leaks] Unauthorized {attr_name} at {rel}:{lineno}"
-                    )
 
 
 def verify_repo(root: Path) -> VerifyResult:
@@ -602,7 +576,135 @@ def verify_repo(root: Path) -> VerifyResult:
     result.errors.extend(rc_res.errors)
 
     check_private_leaks(root_resolved, result)
+    check_seal_bundle_layout(root_resolved, result)
+    check_codex_doc_parity(root_resolved, result)
     return result
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"git {args[0]} failed")
+    return proc.stdout.strip()
+
+
+def _fixture_repo(repo: Path) -> str:
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "seal-check@example.com")
+    _git(repo, "config", "user.name", "Seal Check")
+    _git(repo, "config", "commit.gpgsign", "false")
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "Seed the fixture")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _seal(root: Path, repo: Path, base: str, out: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-B", str(root / "scripts" / "seal-review.py"),
+         "--repo", str(repo), "--base", base, "--out", str(out)],
+        capture_output=True, text=True,
+    )
+
+
+def _check_bundle(repo: Path, bundle: Path, base: str) -> None:
+    head = _git(repo, "rev-parse", "HEAD")
+    commits = _git(repo, "rev-list", "--reverse", f"{base}..{head}").splitlines()
+    width = max(2, len(str(len(commits))))
+    expected = {
+        f"{i:0{width}d}-{_git(repo, 'rev-parse', '--short=7', sha)}.patch"
+        for i, sha in enumerate(commits, start=1)
+    }
+    if {p.name for p in (bundle / "diffs").iterdir()} != expected:
+        raise RuntimeError("Expected one chronological patch per commit")
+
+    required = {"REVIEW.md", "total.diff", "commits.txt", "verify-bundle.py"}
+    required.update(f"diffs/{name}" for name in expected)
+    for name in sorted(required | {"SHA256SUMS"}):
+        if not (bundle / name).is_file():
+            raise RuntimeError(f"Bundle missing {name}")
+    review = (bundle / "REVIEW.md").read_text(encoding="utf-8")
+    for needle in (base, head, "Commit count", "File stat", "verify-bundle.py --controls"):
+        if needle not in review:
+            raise RuntimeError(f"REVIEW.md missing {needle}")
+    if b"GIT binary patch" not in (bundle / "total.diff").read_bytes():
+        raise RuntimeError("The total diff lost the binary change")
+    sums = (bundle / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    if {row.partition("  ")[2] for row in sums} != required or len(sums) != len(required):
+        raise RuntimeError("SHA256SUMS must cover each review artifact exactly once")
+
+    verified = subprocess.run(
+        [sys.executable, "-B", "verify-bundle.py", "--controls"],
+        cwd=bundle, capture_output=True, text=True,
+    )
+    if verified.returncode or "5/5 negative controls passed" not in verified.stdout:
+        raise RuntimeError(verified.stderr.strip() or "The bundle controls did not run")
+
+
+# @enforces seal-bundle-layout
+def check_seal_bundle_layout(root: Path, result: VerifyResult) -> None:
+    """Exercise the public commands, including text and binary patches."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="milpa-seal-") as tmp:
+            repo, bundle = Path(tmp) / "repo", Path(tmp) / "bundle"
+            base = _fixture_repo(repo)
+            for name, data in [("feature.txt", b"feature\n"), ("blob.bin", b"\x00\x01\x02")]:
+                (repo / name).write_bytes(data)
+                _git(repo, "add", name)
+                _git(repo, "commit", "-m", f"Add {name}")
+            sealed = _seal(root, repo, base, bundle)
+            if sealed.returncode:
+                raise RuntimeError(sealed.stderr.strip() or "seal-review.py failed")
+            _check_bundle(repo, bundle, base)
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        result.errors.append(f"[seal-bundle-layout] {exc}")
+
+
+def _reject_empty_range(root: Path, tmp: Path) -> bool:
+    repo, out = tmp / "single", tmp / "empty-bundle"
+    head = _fixture_repo(repo)
+    rejected = _seal(root, repo, head, out)
+    if (
+        rejected.returncode != 1
+        or "0 commits" not in rejected.stderr
+        or "Traceback" in rejected.stderr
+        or out.exists()
+    ):
+        print("FAIL: expected a clean refusal of a zero-commit range", file=sys.stderr)
+        return False
+    print("CONTROL PASS: empty-range -> 0 commits rejected before writing a bundle")
+    return True
+
+
+# @enforces codex-doc-parity
+def check_codex_doc_parity(root: Path, result: VerifyResult) -> None:
+    """Require docs/harness/codex.md to list exactly the explicit-invocation skills."""
+    expected = result.explicit_skills
+    doc_path = root / "docs" / "harness" / "codex.md"
+    if not doc_path.is_file():
+        result.errors.append("[codex-doc-parity] Missing docs/harness/codex.md")
+        return
+    try:
+        doc_text = doc_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        result.errors.append(f"[codex-doc-parity] Unable to read docs/harness/codex.md: {exc}")
+        return
+
+    prose = "\n".join(line for _, line in _strip_fenced_blocks(doc_text.splitlines()))
+    links = re.findall(r"\]\(\.\./\.\./skills/([a-z0-9-]+)/agents/openai\.yaml\)", prose)
+    documented = set(links)
+    if len(links) != len(documented):
+        result.errors.append("[codex-doc-parity] Duplicate explicit-invocation policy link")
+    for name in sorted(expected - documented):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md omits explicit-invocation skill '{name}'"
+        )
+    for name in sorted(documented - expected):
+        result.errors.append(
+            f"[codex-doc-parity] docs/harness/codex.md lists '{name}' but that skill "
+            f"does not set allow_implicit_invocation: false"
+        )
 
 
 def _copy_repo(src: Path, dst: Path) -> None:
@@ -686,6 +788,12 @@ def _mutate_untagged_agents_rule(work: Path) -> None:
         fh.write("\n- Always write clean and maintainable code.\n")
 
 
+def _mutate_untagged_standalone_directive(work: Path) -> None:
+    agents = work / "AGENTS.md"
+    with agents.open("a", encoding="utf-8") as fh:
+        fh.write("\nContributors must run the verifier before merging.\n")
+
+
 def _mutate_agents_table_row(work: Path) -> None:
     agents = work / "AGENTS.md"
     with agents.open("a", encoding="utf-8") as fh:
@@ -704,6 +812,59 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
     trailer = "".join(["Co-Authored", "-By: Claude <noreply", "@anthropic.com>"])
     with doctrine.open("a", encoding="utf-8") as fh:
         fh.write(f"\n{trailer}\n")
+
+
+def _mutate_codex_doc_omits_skill(work: Path) -> None:
+    path = work / "docs" / "harness" / "codex.md"
+    text = path.read_text(encoding="utf-8")
+    needle = "../../skills/sealed-review/agents/openai.yaml"
+    if needle not in text:
+        raise RuntimeError("codex.md does not link sealed-review for the parity control")
+    path.write_text(text.replace(needle, "../../skills/sealed-review/SKILL.md", 1), encoding="utf-8")
+
+
+def _mutate_seal_omits_review(work: Path) -> None:
+    path = work / "scripts" / "seal-review.py"
+    text = path.read_text(encoding="utf-8")
+    needle = 'REVIEW_FILENAME = "REVIEW.md"'
+    if needle not in text:
+        raise RuntimeError("seal-review.py is missing REVIEW_FILENAME for the layout control")
+    path.write_text(
+        text.replace(needle, 'REVIEW_FILENAME = "REVIEW-OMITTED.md"', 1),
+        encoding="utf-8",
+    )
+
+
+def _shared_gate_controls(root: Path, work: Path) -> bool:
+    """Run the CLI with a gate whose claims are split across two documents."""
+    work.mkdir()
+    gate = work / "check.py"
+    markers = "# @enforces first\n# @enforces second\n"
+    gate.write_text(markers, encoding="utf-8")
+    (work / "AGENTS.md").write_text(
+        "## Rules\n- Check the first rule. [gate: check.py#first]\n", encoding="utf-8"
+    )
+    (work / "CLAUDE.md").write_text(
+        "## Rules\nYou must check the second rule. [gate: ./check.py#second]\n", encoding="utf-8"
+    )
+    command = [
+        sys.executable, "-B", str(root / "scripts" / "verify-rule-coverage.py"),
+        "--root", str(work), "--files", "AGENTS.md", "CLAUDE.md",
+    ]
+    ok = subprocess.run(command, capture_output=True, text=True)
+    if ok.returncode or "2 rule files verified" not in ok.stdout:
+        print(f"FAIL: shared gate claims were rejected: {ok.stderr}", file=sys.stderr)
+        return False
+    print("CONTROL PASS: shared-gate-claims -> both rule files accepted")
+
+    gate.write_text(markers + "# @enforces orphan\n", encoding="utf-8")
+    bad = subprocess.run(command, capture_output=True, text=True)
+    gap = "Reverse coverage gap: '@enforces orphan' in check.py"
+    if bad.returncode != 1 or gap not in bad.stderr or bad.stderr.count("[rule-coverage]") != 1:
+        print(f"FAIL: expected only the unclaimed shared marker: {bad.stderr}", file=sys.stderr)
+        return False
+    print("CONTROL PASS: orphan-shared-marker -> unclaimed marker rejected once")
+    return True
 
 
 # @enforces negative-controls
@@ -726,6 +887,9 @@ def run_negative_controls(root: Path) -> int:
         ("invalid-json-manifest", _mutate_invalid_json_manifest, "[manifest-parity]"),
         ("manifest-version-drift", _mutate_manifest_version_drift, "[manifest-parity]"),
         ("untagged-agents-rule", _mutate_untagged_agents_rule, "[rule-coverage]"),
+        ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
+        ("codex-doc-omits-skill", _mutate_codex_doc_omits_skill, "[codex-doc-parity]"),
+        ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),
@@ -734,6 +898,11 @@ def run_negative_controls(root: Path) -> int:
     passed_controls = 0
     with tempfile.TemporaryDirectory(prefix="milpa-stack-controls-") as tmp:
         tmp_root = Path(tmp)
+        if not _shared_gate_controls(root.resolve(), tmp_root / "shared-gate"):
+            return 1
+        if not _reject_empty_range(root.resolve(), tmp_root):
+            return 1
+        passed_controls += 3
         clean_snapshot = tmp_root / "clean"
         _copy_repo(root, clean_snapshot)
 
@@ -759,7 +928,7 @@ def run_negative_controls(root: Path) -> int:
         f"(manifests={s.manifests_checked}, skills={s.skills_checked}, "
         f"codex_guarded={s.codex_guarded_skills}, links={s.links_checked}, "
         f"rules={s.rules_checked}, files_scanned={s.files_scanned}) + "
-        f"controls={passed_controls}/{len(controls)}"
+        f"controls={passed_controls}/{len(controls) + 3}"
     )
     return 0
 
