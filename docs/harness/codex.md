@@ -48,7 +48,7 @@ $blind-eval Benchmark our CLI quickstart on a fresh cattle workspace with frozen
 
 Codex executes commands inside a strict sandbox by default, which aligns naturally with [`fail-closed`](../../skills/fail-closed/SKILL.md) and [`shift-left`](../../skills/shift-left/SKILL.md):
 
-1. **Run sandboxed first:** execute unit tests, linters, [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py), [`scripts/verify-stack.py`](../../scripts/verify-stack.py), and local negative controls completely inside the sandbox.
+1. **Run sandboxed first:** execute unit tests, linters, [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py), [`scripts/verify-stack.py`](../../scripts/verify-stack.py), [`scripts/validate-surface.py`](../../scripts/validate-surface.py), and local negative controls completely inside the sandbox.
 2. **Isolate escalations to one command:** if a step genuinely needs network access (e.g., querying npm/PyPI metadata or running an unpinned cattle install in `$safe-release`) or host GPG signing (`git tag -s`), split the workflow so *only* that single command requests escalated approval — never escalate an entire shell pipeline.
 3. **Never misclassify sandbox denials:** if a network or socket call fails due to Codex's sandbox policy, classify the failure as `HARNESS_ENV` (never `PRODUCT_BUG` and never silent `PASS`). Do not reinstall or mutate project files to work around a sandbox restriction.
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "milpa-stack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Language-agnostic engineering doctrine and Agent Skills stack: D3 negative controls, shift-left triage, structural ratchets, maker/auditor sealed reviews, fail-closed boundaries, enforced rule coverage, safe releases, and blind evals.",
   "author": {
     "name": "Rodrigo Vicente",

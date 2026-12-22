@@ -54,7 +54,7 @@ When running Antigravity in the left pane of a live Termita agent pair with Code
 
 ## Sandbox & Rule Parity
 
-- Run deterministic checks (`scripts/verify-stack.py`, `scripts/verify-rule-coverage.py`, unit tests) inside Antigravity's standard sandbox first.
+- Run deterministic checks (`scripts/verify-stack.py`, `scripts/verify-rule-coverage.py`, `scripts/validate-surface.py`, unit tests) inside Antigravity's standard sandbox first.
 - Request unsandboxed execution (`BypassSandbox: true`) only for the single isolated step that genuinely requires network or external signing (such as live registry parity or cattle install during [`safe-release`](../../skills/safe-release/SKILL.md)).
 - Keep project rules in `AGENTS.md` tagged with `[gate:]` / `[prose:]` and verified via [`scripts/verify-rule-coverage.py`](../../scripts/verify-rule-coverage.py).
 
