@@ -8,6 +8,7 @@ Verifies:
   - Relative Markdown link resolution across README.md, AGENTS.md, docs/**, skills/**
   - AGENTS.md rule-coverage parity via verify-rule-coverage.py
   - Zero private home paths, secret tokens, or unauthorized AI commit attribution
+  - Seal and verify a disposable Git range, including a binary change
   - --controls mode running single-fault negative controls in an isolated temp copy
 """
 
@@ -594,7 +595,100 @@ def verify_repo(root: Path) -> VerifyResult:
     result.errors.extend(rc_res.errors)
 
     check_private_leaks(root_resolved, result)
+    check_seal_bundle_layout(root_resolved, result)
     return result
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"git {args[0]} failed")
+    return proc.stdout.strip()
+
+
+def _fixture_repo(repo: Path) -> str:
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "seal-check@example.com")
+    _git(repo, "config", "user.name", "Seal Check")
+    _git(repo, "config", "commit.gpgsign", "false")
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "Seed the fixture")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _seal(root: Path, repo: Path, base: str, out: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-B", str(root / "scripts" / "seal-review.py"),
+         "--repo", str(repo), "--base", base, "--out", str(out)],
+        capture_output=True, text=True,
+    )
+
+
+def _check_bundle(repo: Path, bundle: Path, base: str) -> None:
+    head = _git(repo, "rev-parse", "HEAD")
+    commits = _git(repo, "rev-list", "--reverse", f"{base}..{head}").splitlines()
+    width = max(2, len(str(len(commits))))
+    expected = {
+        f"{i:0{width}d}-{_git(repo, 'rev-parse', '--short=7', sha)}.patch"
+        for i, sha in enumerate(commits, start=1)
+    }
+    if {p.name for p in (bundle / "diffs").iterdir()} != expected:
+        raise RuntimeError("Expected one chronological patch per commit")
+
+    required = {"REVIEW.md", "total.diff", "commits.txt", "verify-bundle.py"}
+    required.update(f"diffs/{name}" for name in expected)
+    for name in sorted(required | {"SHA256SUMS"}):
+        if not (bundle / name).is_file():
+            raise RuntimeError(f"Bundle missing {name}")
+    review = (bundle / "REVIEW.md").read_text(encoding="utf-8")
+    for needle in (base, head, "Commit count", "File stat", "verify-bundle.py --controls"):
+        if needle not in review:
+            raise RuntimeError(f"REVIEW.md missing {needle}")
+    if b"GIT binary patch" not in (bundle / "total.diff").read_bytes():
+        raise RuntimeError("The total diff lost the binary change")
+    sums = (bundle / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+    if {row.partition("  ")[2] for row in sums} != required or len(sums) != len(required):
+        raise RuntimeError("SHA256SUMS must cover each review artifact exactly once")
+
+    verified = subprocess.run(
+        [sys.executable, "-B", "verify-bundle.py", "--controls"],
+        cwd=bundle, capture_output=True, text=True,
+    )
+    if verified.returncode or "5/5 negative controls passed" not in verified.stdout:
+        raise RuntimeError(verified.stderr.strip() or "The bundle controls did not run")
+
+
+# @enforces seal-bundle-layout
+def check_seal_bundle_layout(root: Path, result: VerifyResult) -> None:
+    """Exercise the public commands, including text and binary patches."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="milpa-seal-") as tmp:
+            repo, bundle = Path(tmp) / "repo", Path(tmp) / "bundle"
+            base = _fixture_repo(repo)
+            for name, data in [("feature.txt", b"feature\n"), ("blob.bin", b"\x00\x01\x02")]:
+                (repo / name).write_bytes(data)
+                _git(repo, "add", name)
+                _git(repo, "commit", "-m", f"Add {name}")
+            sealed = _seal(root, repo, base, bundle)
+            if sealed.returncode:
+                raise RuntimeError(sealed.stderr.strip() or "seal-review.py failed")
+            _check_bundle(repo, bundle, base)
+    except (OSError, RuntimeError, UnicodeError) as exc:
+        result.errors.append(f"[seal-bundle-layout] {exc}")
+
+
+def _reject_empty_range(root: Path, tmp: Path) -> bool:
+    repo, out = tmp / "single", tmp / "empty-bundle"
+    head = _fixture_repo(repo)
+    rejected = _seal(root, repo, head, out)
+    if (rejected.returncode != 1 or "0 commits" not in rejected.stderr
+            or "Traceback" in rejected.stderr or out.exists()):
+        print("FAIL: expected a clean refusal of a zero-commit range", file=sys.stderr)
+        return False
+    print("CONTROL PASS: empty-range -> 0 commits rejected before writing a bundle")
+    return True
 
 
 def _copy_repo(src: Path, dst: Path) -> None:
@@ -704,6 +798,18 @@ def _mutate_ai_attribution_leak(work: Path) -> None:
         fh.write(f"\n{trailer}\n")
 
 
+def _mutate_seal_omits_review(work: Path) -> None:
+    path = work / "scripts" / "seal-review.py"
+    text = path.read_text(encoding="utf-8")
+    needle = 'REVIEW_FILENAME = "REVIEW.md"'
+    if needle not in text:
+        raise RuntimeError("seal-review.py is missing REVIEW_FILENAME for the layout control")
+    path.write_text(
+        text.replace(needle, 'REVIEW_FILENAME = "REVIEW-OMITTED.md"', 1),
+        encoding="utf-8",
+    )
+
+
 def _shared_gate_controls(root: Path, work: Path) -> bool:
     """Run the CLI with a gate whose claims are split across two documents."""
     work.mkdir()
@@ -757,6 +863,7 @@ def run_negative_controls(root: Path) -> int:
         ("manifest-version-drift", _mutate_manifest_version_drift, "[manifest-parity]"),
         ("untagged-agents-rule", _mutate_untagged_agents_rule, "[rule-coverage]"),
         ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
+        ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),
@@ -767,7 +874,9 @@ def run_negative_controls(root: Path) -> int:
         tmp_root = Path(tmp)
         if not _shared_gate_controls(root.resolve(), tmp_root / "shared-gate"):
             return 1
-        passed_controls += 2
+        if not _reject_empty_range(root.resolve(), tmp_root):
+            return 1
+        passed_controls += 3
         clean_snapshot = tmp_root / "clean"
         _copy_repo(root, clean_snapshot)
 
@@ -793,7 +902,7 @@ def run_negative_controls(root: Path) -> int:
         f"(manifests={s.manifests_checked}, skills={s.skills_checked}, "
         f"codex_guarded={s.codex_guarded_skills}, links={s.links_checked}, "
         f"rules={s.rules_checked}, files_scanned={s.files_scanned}) + "
-        f"controls={passed_controls}/{len(controls) + 2}"
+        f"controls={passed_controls}/{len(controls) + 3}"
     )
     return 0
 

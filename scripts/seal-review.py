@@ -2,10 +2,14 @@
 """Seal a local git branch range into a verifiable review bundle.
 
 Writes into --out:
+  - REVIEW.md         Structured summary of repo, base/head SHAs, commit count,
+                      file stat, and verification commands
+  - diffs/<nn>-<short-sha>.patch
+                      One binary-safe patch per commit, chronological order
   - total.diff        Exact binary-safe diff for merge-base(base, head)..head
   - commits.txt       Exact commit metadata and log for the sealed range
-  - verify-bundle.py  Standalone Python 3 verifier (checksums + leak/attribution scan + --controls)
-  - SHA256SUMS        SHA-256 manifest covering commits.txt, total.diff, and verify-bundle.py
+  - verify-bundle.py  Standalone verifier (checksums, leak/attribution scan, --controls)
+  - SHA256SUMS        SHA-256 manifest covering every bundle artifact
 """
 
 from __future__ import annotations
@@ -20,14 +24,18 @@ import subprocess
 import sys
 
 
+REVIEW_FILENAME = "REVIEW.md"
+
 VERIFY_BUNDLE_TEMPLATE = r'''#!/usr/bin/env python3
 """Standalone verifier for a sealed milpa-stack review bundle.
 
 Verifies:
-  1. SHA256SUMS integrity for every listed artifact (including commits.txt & total.diff).
-  2. Zero private workstation home paths, secrets, or unauthorized AI attribution in
-     added diff lines and commit metadata.
-  3. Optional --controls mode injecting single-fault negative controls in a temp copy.
+  1. SHA256SUMS integrity for every listed artifact, including REVIEW.md,
+     diffs/*.patch, total.diff, commits.txt, and verify-bundle.py.
+  2. Zero private workstation home paths, secrets, or unauthorized AI attribution
+     in commits.txt, REVIEW.md, diffs/*.patch, and total.diff.
+  3. Per-commit patch names match commit_count and the chronological commit list.
+  4. Optional --controls mode injecting single-fault negative controls in a temp copy.
 """
 
 from __future__ import annotations
@@ -41,7 +49,10 @@ import sys
 import tempfile
 
 CHECKSUM_LINE_RE = re.compile(r"^([0-9a-f]{64})  (.+)$")
-REQUIRED_FILES = ("commits.txt", "total.diff", "verify-bundle.py")
+REQUIRED_FILES = ("REVIEW.md", "commits.txt", "total.diff", "verify-bundle.py")
+PATCH_NAME_RE = re.compile(r"^(\d+)-([0-9a-f]{7,40})\.patch$")
+COMMIT_SHA_RE = re.compile(r"^commit ([0-9a-f]{40})$")
+COMMIT_COUNT_RE = re.compile(r"^commit_count:\s*(\d+)\s*$")
 
 UNIX_HOME_RE = re.compile(r"(?<![A-Za-z0-9_])/(?:home|Users)/([A-Za-z0-9._-]+)")
 WIN_HOME_RE = re.compile(r"[A-Za-z]:\\Users\\([A-Za-z0-9._-]+)\\")
@@ -135,6 +146,126 @@ def _scan_line(
     return findings
 
 
+def _scan_text_file(path: Path, label_prefix: str, is_markdown: bool) -> list[str]:
+    errors: list[str] = []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    for idx, line in enumerate(lines):
+        errors.extend(
+            _scan_line(
+                line=line,
+                context_lines=lines,
+                index=idx,
+                label=f"{label_prefix}:{idx + 1}",
+                is_markdown=is_markdown,
+            )
+        )
+    return errors
+
+
+def _scan_diff_file(path: Path, label_prefix: str) -> list[str]:
+    errors: list[str] = []
+    diff_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    current_file = ""
+    added_buffer: list[str] = []
+    for lineno, line in enumerate(diff_lines, start=1):
+        if line.startswith("+++ b/"):
+            current_file = line[6:].strip()
+            added_buffer = []
+            continue
+        if line.startswith("+++ "):
+            current_file = ""
+            added_buffer = []
+            continue
+        if line.startswith("+"):
+            added_content = line[1:]
+            added_buffer.append(added_content)
+            is_md = current_file.lower().endswith(".md")
+            errors.extend(
+                _scan_line(
+                    line=added_content,
+                    context_lines=added_buffer,
+                    index=len(added_buffer) - 1,
+                    label=f"{label_prefix}:{lineno} ({current_file or 'unknown'})",
+                    is_markdown=is_md,
+                )
+            )
+    return errors
+
+
+def _listed_patch_names(root: Path) -> list[str]:
+    diffs_dir = root / "diffs"
+    if not diffs_dir.is_dir():
+        return []
+    names = [f"diffs/{path.name}" for path in diffs_dir.iterdir() if path.is_file() and path.suffix == ".patch"]
+    return sorted(names)
+
+
+def _bundle_artifact_names(root: Path) -> list[str]:
+    names = list(REQUIRED_FILES)
+    names.extend(_listed_patch_names(root))
+    return names
+
+
+def _check_patch_parity(root: Path, commits_text: str) -> list[str]:
+    errors: list[str] = []
+    commit_count: int | None = None
+    commit_shas: list[str] = []
+    for line in commits_text.splitlines():
+        count_match = COMMIT_COUNT_RE.match(line)
+        if count_match and commit_count is None:
+            commit_count = int(count_match.group(1))
+        sha_match = COMMIT_SHA_RE.match(line)
+        if sha_match:
+            commit_shas.append(sha_match.group(1))
+
+    if commit_count is None:
+        errors.append("[layout] commits.txt is missing a commit_count header")
+        return errors
+
+    if commit_count == 0:
+        return ["[layout] Empty review range (0 commits)"]
+
+    if len(commit_shas) != commit_count:
+        errors.append(
+            f"[layout] commits.txt lists {len(commit_shas)} commit SHA(s) "
+            f"but commit_count is {commit_count}"
+        )
+
+    patches: list[tuple[int, str, Path]] = []
+    diffs_dir = root / "diffs"
+    if not diffs_dir.is_dir():
+        errors.append("[layout] Missing diffs/ directory for sealed commits")
+        return errors
+
+    if diffs_dir.is_dir():
+        for path in diffs_dir.iterdir():
+            if not path.is_file():
+                continue
+            match = PATCH_NAME_RE.match(path.name)
+            if match is None:
+                errors.append(f"[layout] Unexpected file in diffs/: {path.name}")
+                continue
+            patches.append((int(match.group(1)), match.group(2), path))
+
+    patches.sort(key=lambda item: item[0])
+    if len(patches) != commit_count:
+        errors.append(
+            f"[layout] Expected {commit_count} patch file(s) in diffs/, found {len(patches)}"
+        )
+
+    for index, (number, short_sha, _path) in enumerate(patches, start=1):
+        if number != index:
+            errors.append(
+                f"[layout] Patch sequence is not chronological at diffs/{number:02d}-{short_sha}.patch"
+            )
+        if index <= len(commit_shas) and not commit_shas[index - 1].startswith(short_sha):
+            errors.append(
+                f"[layout] Patch short SHA {short_sha} does not match commit {index} in commits.txt"
+            )
+
+    return errors
+
+
 def verify_bundle(bundle_dir: Path) -> list[str]:
     errors: list[str] = []
     root = bundle_dir.resolve()
@@ -163,6 +294,10 @@ def verify_bundle(bundle_dir: Path) -> list[str]:
         if req not in listed:
             errors.append(f"[checksum] Required bundle artifact missing from SHA256SUMS: {req}")
 
+    for patch_name in _listed_patch_names(root):
+        if patch_name not in listed:
+            errors.append(f"[checksum] Patch missing from SHA256SUMS: {patch_name}")
+
     for rel_name, expected_hash in listed.items():
         candidate = Path(rel_name)
         if candidate.is_absolute():
@@ -186,52 +321,29 @@ def verify_bundle(bundle_dir: Path) -> list[str]:
 
     commits_path = root / "commits.txt"
     if commits_path.is_file():
-        commit_lines = commits_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        for idx, line in enumerate(commit_lines):
-            errors.extend(
-                _scan_line(
-                    line=line,
-                    context_lines=commit_lines,
-                    index=idx,
-                    label=f"commits.txt:{idx + 1}",
-                    is_markdown=False,
-                )
-            )
+        commits_text = commits_path.read_text(encoding="utf-8", errors="replace")
+        errors.extend(_scan_text_file(commits_path, "commits.txt", is_markdown=False))
+        errors.extend(_check_patch_parity(root, commits_text))
+
+    review_path = root / "REVIEW.md"
+    if review_path.is_file():
+        errors.extend(_scan_text_file(review_path, "REVIEW.md", is_markdown=True))
 
     diff_path = root / "total.diff"
     if diff_path.is_file():
-        diff_lines = diff_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        current_file = ""
-        added_buffer: list[str] = []
-        for lineno, line in enumerate(diff_lines, start=1):
-            if line.startswith("+++ b/"):
-                current_file = line[6:].strip()
-                added_buffer = []
-                continue
-            if line.startswith("+++ "):
-                current_file = ""
-                added_buffer = []
-                continue
-            if line.startswith("+"):
-                added_content = line[1:]
-                added_buffer.append(added_content)
-                is_md = current_file.lower().endswith(".md")
-                errors.extend(
-                    _scan_line(
-                        line=added_content,
-                        context_lines=added_buffer,
-                        index=len(added_buffer) - 1,
-                        label=f"total.diff:{lineno} ({current_file or 'unknown'})",
-                        is_markdown=is_md,
-                    )
-                )
+        errors.extend(_scan_diff_file(diff_path, "total.diff"))
+
+    diffs_dir = root / "diffs"
+    if diffs_dir.is_dir():
+        for patch in sorted(diffs_dir.glob("*.patch")):
+            errors.extend(_scan_diff_file(patch, f"diffs/{patch.name}"))
 
     return errors
 
 
 def _rewrite_sums(bundle_dir: Path) -> None:
     lines = []
-    for name in sorted(REQUIRED_FILES):
+    for name in sorted(_bundle_artifact_names(bundle_dir)):
         digest = sha256_file(bundle_dir / name)
         lines.append(f"{digest}  {name}\n")
     (bundle_dir / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
@@ -248,6 +360,8 @@ def run_controls(bundle_dir: Path) -> int:
     controls: list[tuple[str, str]] = [
         ("tampered-diff-checksum", "[checksum]"),
         ("leaked-private-path", "[leak]"),
+        ("leaked-review-path", "[leak]"),
+        ("leaked-patch-path", "[leak]"),
         ("forbidden-ai-attribution", "[attribution]"),
     ]
 
@@ -263,6 +377,20 @@ def run_controls(bundle_dir: Path) -> int:
             elif name == "leaked-private-path":
                 leak = "".join(["/", "home", "/privateuser/workspace/token.txt"])
                 with (work / "total.diff").open("a", encoding="utf-8") as fh:
+                    fh.write(f"\n+++ b/src/app.py\n+PATH = '{leak}'\n")
+                _rewrite_sums(work)
+            elif name == "leaked-review-path":
+                leak = "".join(["/", "home", "/privateuser/workspace/token.txt"])
+                with (work / "REVIEW.md").open("a", encoding="utf-8") as fh:
+                    fh.write(f"\nWorkspace note: {leak}\n")
+                _rewrite_sums(work)
+            elif name == "leaked-patch-path":
+                leak = "".join(["/", "home", "/privateuser/workspace/token.txt"])
+                patches = sorted((work / "diffs").glob("*.patch"))
+                if not patches:
+                    print("FAIL: leaked-patch-path control needs at least one patch", file=sys.stderr)
+                    return 1
+                with patches[0].open("a", encoding="utf-8") as fh:
                     fh.write(f"\n+++ b/src/app.py\n+PATH = '{leak}'\n")
                 _rewrite_sums(work)
             elif name == "forbidden-ai-attribution":
@@ -365,6 +493,67 @@ def _binary_diff(repo: Path, *revisions: str) -> bytes:
     return patch
 
 
+def _write_patches(repo: Path, out: Path, commits: list[str]) -> list[str]:
+    folder = out / "diffs"
+    folder.mkdir(exist_ok=True)
+    for stale in folder.glob("*.patch"):
+        stale.unlink()
+
+    names = []
+    width = max(2, len(str(len(commits))))
+    for index, sha in enumerate(commits, start=1):
+        short = _git_text(repo, "rev-parse", "--short=7", sha)
+        name = f"diffs/{index:0{width}d}-{short}.patch"
+        (out / name).write_bytes(_binary_diff(repo, f"{sha}^!"))
+        names.append(name)
+    return names
+
+
+def _write_review(
+    path: Path,
+    *,
+    repo_name: str,
+    base_ref: str,
+    base_sha: str,
+    merge_base: str,
+    head_ref: str,
+    head_sha: str,
+    commit_count: str,
+    sealed_at: str,
+    file_stat: str,
+) -> None:
+    stat_body = file_stat.rstrip() + "\n" if file_stat.strip() else "(no file changes)\n"
+    review = (
+        "# Review Bundle\n"
+        "\n"
+        f"- **Repo:** {repo_name}\n"
+        f"- **Base ref:** {base_ref}\n"
+        f"- **Base SHA:** {base_sha}\n"
+        f"- **Merge base:** {merge_base}\n"
+        f"- **Head ref:** {head_ref}\n"
+        f"- **Head SHA:** {head_sha}\n"
+        f"- **Commit count:** {commit_count}\n"
+        f"- **Sealed at (UTC):** {sealed_at}\n"
+        "\n"
+        "## File stat\n"
+        "\n"
+        "```text\n"
+        f"{stat_body}"
+        "```\n"
+        "\n"
+        "## Verification commands\n"
+        "\n"
+        "Run these commands from this bundle directory.\n"
+        "\n"
+        "```bash\n"
+        "sha256sum -c SHA256SUMS\n"
+        "python3 -B verify-bundle.py\n"
+        "python3 -B verify-bundle.py --controls\n"
+        "```\n"
+    )
+    path.write_text(review, encoding="utf-8")
+
+
 def seal_review(
     repo: Path,
     base: str,
@@ -376,14 +565,18 @@ def seal_review(
     repo_resolved = repo.resolve()
     base_sha, head_sha, merge_base = _checked_range(repo_resolved, base, head, allow_dirty)
     rev_range = f"{merge_base}..{head_sha}"
+    commits = _git_text(repo_resolved, "rev-list", "--reverse", rev_range).splitlines()
+    if not commits:
+        raise RuntimeError("Empty review range (0 commits). Choose a head ahead of the merge base.")
+
+    commit_count = str(len(commits))
     diff_bytes = _binary_diff(repo_resolved, rev_range)
-    commit_count = _git_text(repo_resolved, "rev-list", "--count", rev_range)
     log_args = ["log", "--reverse", "--stat", "--format=fuller", rev_range]
     commit_log = str(_run_git(repo_resolved, log_args))
-
+    file_stat = str(_run_git(repo_resolved, ["diff", "--stat", rev_range]))
     out_resolved = out.resolve()
     out_resolved.mkdir(parents=True, exist_ok=True)
-
+    patches = _write_patches(repo_resolved, out_resolved, commits)
     diff_path = out_resolved / "total.diff"
     diff_path.write_bytes(diff_bytes)
 
@@ -403,14 +596,28 @@ def seal_review(
     commits_path = out_resolved / "commits.txt"
     commits_path.write_text(commits_header + commit_log, encoding="utf-8")
 
+    _write_review(
+        out_resolved / REVIEW_FILENAME,
+        repo_name=repo_resolved.name,
+        base_ref=base,
+        base_sha=base_sha,
+        merge_base=merge_base,
+        head_ref=head,
+        head_sha=head_sha,
+        commit_count=commit_count,
+        sealed_at=sealed_at,
+        file_stat=file_stat,
+    )
+
     verifier_path = out_resolved / "verify-bundle.py"
     verifier_path.write_text(VERIFY_BUNDLE_TEMPLATE, encoding="utf-8")
     current_mode = verifier_path.stat().st_mode
     verifier_path.chmod(current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    artifacts = ("commits.txt", "total.diff", "verify-bundle.py")
+    artifact_names = [REVIEW_FILENAME, "commits.txt", "total.diff", "verify-bundle.py"]
+    artifact_names.extend(patches)
     checksum_lines = [
-        f"{_sha256_file(out_resolved / name)}  {name}\n" for name in sorted(artifacts)
+        f"{_sha256_file(out_resolved / name)}  {name}\n" for name in sorted(artifact_names)
     ]
     sums_path = out_resolved / "SHA256SUMS"
     sums_path.write_text("".join(checksum_lines), encoding="utf-8")
@@ -420,7 +627,10 @@ def seal_review(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Seal a local git range into total.diff, commits.txt, SHA256SUMS, and verify-bundle.py."
+        description=(
+            "Seal a local git range into REVIEW.md, diffs/, total.diff, commits.txt, "
+            "SHA256SUMS, and verify-bundle.py."
+        )
     )
     parser.add_argument(
         "--repo",
@@ -431,7 +641,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--base",
         required=True,
-        help="Base git ref or commit SHA (e.g. main, origin/main, v0.1.0).",
+        help="Base git ref or commit SHA (e.g. main, origin/main, v0.2.0).",
     )
     parser.add_argument(
         "--head",
@@ -464,7 +674,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"PASS: sealed review bundle at {bundle_dir}")
-    print(f"  Artifacts: commits.txt, total.diff, verify-bundle.py, SHA256SUMS")
+    print(
+        "  Artifacts: REVIEW.md, diffs/<nn>-<short-sha>.patch, total.diff, "
+        "commits.txt, verify-bundle.py, SHA256SUMS"
+    )
     print(f"  Verify:    python3 -B {os.fspath(bundle_dir / 'verify-bundle.py')} --controls")
     return 0
 
