@@ -794,6 +794,12 @@ def _mutate_untagged_standalone_directive(work: Path) -> None:
         fh.write("\nContributors must run the verifier before merging.\n")
 
 
+def _mutate_expired_exception(work: Path) -> None:
+    path = work / "AGENTS.md"
+    rule = "- Exceptions must end. [prose: seeded control | on: 2000-01-01 | ttl: 1d]\n"
+    path.write_text(path.read_text(encoding="utf-8") + rule, encoding="utf-8")
+
+
 def _mutate_agents_table_row(work: Path) -> None:
     agents = work / "AGENTS.md"
     with agents.open("a", encoding="utf-8") as fh:
@@ -890,6 +896,7 @@ def run_negative_controls(root: Path) -> int:
         ("untagged-standalone-directive", _mutate_untagged_standalone_directive, "[rule-coverage]"),
         ("codex-doc-omits-skill", _mutate_codex_doc_omits_skill, "[codex-doc-parity]"),
         ("seal-omits-review", _mutate_seal_omits_review, "[seal-bundle-layout]"),
+        ("expired-exception", _mutate_expired_exception, "[rule-coverage] Expired exception"),
         ("agents-table-row", _mutate_agents_table_row, "[rule-coverage]"),
         ("private-path-leak", _mutate_private_path_leak, "[no-private-leaks]"),
         ("ai-attribution-leak", _mutate_ai_attribution_leak, "[no-private-leaks]"),

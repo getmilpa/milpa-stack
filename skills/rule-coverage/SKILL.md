@@ -49,6 +49,20 @@ When a rule cannot yet be automated (or depends on human judgment), state it hon
 - Avoid unnecessary abstractions for one-off helpers. [prose: architectural judgment; enforced during line-by-line audit]
 ```
 
+#### Give an exception a last day
+
+An exception that nobody reviews becomes permanent. Add a term when the gap is temporary. The checker accepts the rule through its last day and fails the day after:
+
+```markdown
+- Migrations MUST be reversible. [prose: no checker yet | on: 2026-01-01 | ttl: 180d]
+- Releases MUST pass the load test. [hold: the lab is being rebuilt | expires: 2026-03-31]
+```
+
+- `on` with `ttl` counts days from a start date. `expires` names the last valid day. Use one of the two.
+- `[hold: reason | ...]` marks a rule that is suspended for now, so it always needs a term.
+- A `[prose: reason]` without a term stays valid and is counted as undated. `--require-ttl` refuses it.
+- A term that cannot be read fails the check. `--as-of=YYYY-MM-DD` judges another day than today (UTC).
+
 ## Core Procedure
 
 ### 1. Audit Existing Rules
@@ -59,6 +73,7 @@ Run [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) aga
 - Verifies every `[gate: path#id]` resolves to an existing file on disk.
 - Verifies the target file actually contains `@enforces <id>`.
 - Reports the total, gated and prose rule counts and the number of gate files checked.
+- Reports undated, in-force and expired exceptions apart, and fails on every expired one.
 
 Audit files that share a gate in the same command. The checker groups claims by the resolved script path and marker ID, then reports each unclaimed marker once. A marker in a different script cannot satisfy a claim.
 
@@ -85,6 +100,7 @@ Ensure [scripts/verify-rule-coverage.py](../../scripts/verify-rule-coverage.py) 
 - [ ] Every `[gate: path#id]` target is actually executed by CI or local verification (never an orphaned script).
 - [ ] Every new or changed gate passed a single-fault negative control proving it catches violations.
 - [ ] `[prose: ...]` reasons are specific and honest, not generic filler.
+- [ ] Temporary gaps carry a term, and renewing one is a reviewed edit with a new reason or date.
 
 ## Anti-Patterns to Refuse
 

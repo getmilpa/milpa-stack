@@ -14,7 +14,7 @@ python3 -B scripts/validate-surface.py --controls
 
 ## Repository Integrity & Automated Gates
 
-- Every list item and standalone directive after the first `##` heading in `AGENTS.md` must end with `[gate: path#id]` or `[prose: <reason>]`, every referenced gate marker must exist in both directions, and zero Markdown tables may appear after the first `##` heading. [gate: scripts/verify-rule-coverage.py#rule-coverage]
+- Every list item and standalone directive after the first `##` heading in `AGENTS.md` must end with `[gate: path#id]` or `[prose: <reason>]`, every referenced gate marker must exist in both directions, dated exceptions must be in force, and zero Markdown tables may appear after the first `##` heading. [gate: scripts/verify-rule-coverage.py#rule-coverage]
 - All three plugin manifests must have valid JSON and matching `name`, `version`, `license`, `homepage`, and `repository` fields plus required harness metadata. [gate: scripts/verify-stack.py#manifest-parity]
 - Every `skills/*/SKILL.md` must start with valid YAML frontmatter containing a lowercase hyphenated `name` matching its directory name and a non-empty `description`. [gate: scripts/verify-stack.py#skill-frontmatter]
 - Every `skills/*/SKILL.md` that declares `disable-model-invocation: true` must ship a sibling `agents/openai.yaml` setting `allow_implicit_invocation: false`. [gate: scripts/verify-stack.py#codex-policy-parity]
