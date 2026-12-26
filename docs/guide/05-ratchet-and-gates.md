@@ -30,6 +30,8 @@ Every actionable rule line in `AGENTS.md` or `CLAUDE.md` MUST end with exactly o
 - **`[gate: path/to/file#check-id]`** — enforced by an executable test, linter, hook, or verifier script that fails CI when violated.
 - **`[prose: brief reason]`** — explicitly admitted as non-mechanized human/agent judgment (not falsely presented as an automated guarantee).
 
+A temporary gap can carry a last day, as in `[prose: no checker yet | on: 2026-01-01 | ttl: 180d]` or `[prose: no checker yet | expires: 2026-06-30]`. The checker fails the day after. A suspended rule uses `[hold: reason | ...]` and always needs a term. See [rule-coverage](../../skills/rule-coverage/SKILL.md).
+
 ### Before vs. After Example
 
 Before (wishful prose):

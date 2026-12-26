@@ -13,6 +13,12 @@ Enforces the "Enforce or Admit It" law:
      the corresponding marker.
   5. Reverse coverage: every marker declared in a referenced gate file must be
      claimed by at least one rule across the files under audit.
+  6. A human exception may carry a term, and it fails the day after its last day:
+       [prose: <reason> | on: YYYY-MM-DD | ttl: 180d]
+       [prose: <reason> | expires: YYYY-MM-DD]
+     A [hold: <reason> | ...] tag suspends a rule for a while, so it always needs
+     a term. [prose: <reason>] without a term stays valid; --require-ttl refuses it.
+     Dates are UTC. --as-of=YYYY-MM-DD replaces today for a repeatable run.
 
 Audit one file with --file, or several with --files. With neither flag, the
 checker defaults to AGENTS.md.
@@ -23,7 +29,9 @@ checker defaults to AGENTS.md.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
 import sys
@@ -37,9 +45,13 @@ TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$"
 TRAILING_GATE_RE = re.compile(
     r"(?:^|\s+)`?\[gate:\s*([^\s#\]]+)#([a-z0-9][a-z0-9._-]*)\s*\]`?\s*$"
 )
-TRAILING_PROSE_RE = re.compile(
-    r"(?:^|\s+)`?\[prose:\s*([^\]]+?)\s*\]`?\s*$"
+TRAILING_EXCEPTION_RE = re.compile(
+    r"(?:^|\s+)`?\[(prose|hold|HOLD):\s*([^\]]+?)\s*\]`?\s*$"
 )
+TERM_FIELD_RE = re.compile(r"(on|ttl|expires)\s*:\s*(.*)", re.IGNORECASE)
+STRAY_TERM_RE = re.compile(r"\b(?:on|ttl|expires?|expiry|exp|until)\s*:\s*[0-9]", re.IGNORECASE)
+ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+TTL_RE = re.compile(r"([1-9][0-9]*)d")
 
 MARKER_DECL_RE = re.compile(
     r"(?:^|\s)(?:#|//|/\*|--|;)\s*@enforces\s+([a-z0-9][a-z0-9._-]*)\b"
@@ -52,6 +64,17 @@ NORMATIVE_RE = re.compile(
 THEMATIC_BREAK_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 
 
+@dataclass(frozen=True)
+class HumanException:
+    """One [prose: ...] or [hold: ...] tag. No last day means that it never expires."""
+
+    where: str
+    kind: str
+    reason: str
+    state: str
+    last_day: date | None = None
+
+
 @dataclass
 class CoverageResult:
     file_path: Path
@@ -61,6 +84,9 @@ class CoverageResult:
     prose_rules: int = 0
     gate_files_checked: int = 0
     referenced_gates: list[tuple[str, str, int]] = field(default_factory=list)
+    exceptions: list[HumanException] = field(default_factory=list)
+    as_of: date = field(default_factory=lambda: datetime.now(timezone.utc).date())
+    require_ttl: bool = False
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -68,11 +94,99 @@ class CoverageResult:
         return len(self.errors) == 0
 
 
-def _extract_trailing_tags(text: str) -> tuple[str, list[tuple[str, str]], list[str]]:
-    """Peel all valid trailing [gate: path#id] and [prose: reason] tags."""
+def parse_iso_date(text: str) -> date:
+    """Accept YYYY-MM-DD only; date.fromisoformat also reads other ISO forms."""
+    try:
+        if ISO_DATE_RE.fullmatch(text):
+            return date.fromisoformat(text)
+    except ValueError:
+        pass
+    raise ValueError(f"{text!r} is not a calendar date (YYYY-MM-DD)")
+
+
+def _read_term(text: str, as_of: date) -> tuple[str, date | None]:
+    """Split 'reason | on: ... | ttl: ...' into its reason and its last valid day."""
+    reasons: list[str] = []
+    term: dict[str, str] = {}
+    for position, part in enumerate(piece.strip() for piece in text.split("|")):
+        match = TERM_FIELD_RE.fullmatch(part) if position else None
+        if match:
+            key = match.group(1).lower()
+            if key in term:
+                raise ValueError(f"repeats '{key}'")
+            term[key] = match.group(2)
+        elif term:
+            raise ValueError(f"has the unknown field '{part}' after its term")
+        else:
+            reasons.append(part)
+
+    reason = " | ".join(reasons)
+    if STRAY_TERM_RE.search(reason):
+        raise ValueError("carries a term outside its '|' field")
+    if not term:
+        return reason, None
+    if not reason.strip(" |"):
+        raise ValueError("gives no reason")
+    if "ttl" in term and "expires" in term:
+        raise ValueError("has two ends; use 'ttl' or 'expires', not both")
+    if "ttl" in term and "on" not in term:
+        raise ValueError("needs 'on' to count its 'ttl'")
+    if "ttl" not in term and "expires" not in term:
+        raise ValueError("needs 'ttl' or 'expires' after 'on'")
+
+    first_day = parse_iso_date(term["on"]) if "on" in term else None
+    if first_day and first_day > as_of:
+        raise ValueError(f"starts after {as_of}")
+    if "expires" in term:
+        last_day = parse_iso_date(term["expires"])
+    else:
+        days = TTL_RE.fullmatch(term["ttl"])
+        if not days:
+            raise ValueError(f"{term['ttl']!r} is not a number of days, such as 180d")
+        try:
+            last_day = first_day + timedelta(days=int(days.group(1)))
+        except (OverflowError, ValueError):
+            raise ValueError(f"{term['ttl']!r} is beyond the calendar") from None
+    if first_day and last_day < first_day:
+        raise ValueError("ends before it starts")
+    return reason, last_day
+
+
+def _record_exception(result: CoverageResult, where: str, kind: str, text: str) -> None:
+    """Classify one human exception. A term that cannot be read is an error, never an undated reason."""
+    try:
+        reason, last_day = _read_term(text, result.as_of)
+        if last_day is None and kind == "hold":
+            raise ValueError("a hold needs a term, such as '| on: YYYY-MM-DD | ttl: 30d'")
+    except ValueError as exc:
+        result.exceptions.append(HumanException(where, kind, text, "unreadable"))
+        result.errors.append(f"[rule-coverage] Unreadable exception at {where}: [{kind}: {text}] {exc}")
+        return
+
+    if last_day is None:
+        state = "undated"
+        if result.require_ttl:
+            result.errors.append(
+                f"[rule-coverage] Undated exception at {where}: [{kind}: {reason}] has no term (--require-ttl)"
+            )
+    elif result.as_of > last_day:
+        state = "expired"
+        result.errors.append(
+            f"[rule-coverage] Expired exception at {where}: ended {last_day}, "
+            f"{(result.as_of - last_day).days} day(s) before {result.as_of}: {reason}"
+        )
+    else:
+        state = "in force"
+    result.exceptions.append(HumanException(where, kind, reason, state, last_day))
+
+
+def _extract_trailing_tags(
+    text: str,
+) -> tuple[str, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Peel all valid trailing [gate: path#id], [prose: reason] and [hold: reason] tags."""
     remaining = text.rstrip()
     gates: list[tuple[str, str]] = []
-    proses: list[str] = []
+    exceptions: list[tuple[str, str]] = []
 
     while True:
         gate_match = TRAILING_GATE_RE.search(remaining)
@@ -83,20 +197,20 @@ def _extract_trailing_tags(text: str) -> tuple[str, list[tuple[str, str]], list[
             remaining = remaining[: gate_match.start()].rstrip()
             continue
 
-        prose_match = TRAILING_PROSE_RE.search(remaining)
-        if prose_match:
-            reason = prose_match.group(1).strip()
+        exception_match = TRAILING_EXCEPTION_RE.search(remaining)
+        if exception_match:
+            reason = exception_match.group(2).strip()
             if not reason:
                 break
-            proses.append(reason)
-            remaining = remaining[: prose_match.start()].rstrip()
+            exceptions.append((exception_match.group(1).lower(), reason))
+            remaining = remaining[: exception_match.start()].rstrip()
             continue
 
         break
 
     gates.reverse()
-    proses.reverse()
-    return remaining, gates, proses
+    exceptions.reverse()
+    return remaining, gates, exceptions
 
 
 def extract_declared_markers(gate_file: Path) -> set[str]:
@@ -116,9 +230,9 @@ def _record_rule(
     result: CoverageResult, label: str, lineno: int, text: str, *, standalone: bool = False
 ) -> None:
     result.total_rules += 1
-    body, gates, proses = _extract_trailing_tags(text)
+    body, gates, exceptions = _extract_trailing_tags(text)
     kind = "standalone normative directive" if standalone else "rule"
-    if not gates and not proses:
+    if not gates and not exceptions:
         result.errors.append(
             f"[rule-coverage] Untagged {kind} at {label}:{lineno}: "
             f"must end with [gate: path#id] or [prose: <reason>]"
@@ -129,8 +243,10 @@ def _record_rule(
         )
     else:
         result.gate_rules += int(bool(gates))
-        result.prose_rules += int(bool(proses))
+        result.prose_rules += int(bool(exceptions))
         result.referenced_gates.extend((path, key, lineno) for path, key in gates)
+        for exception_kind, reason in exceptions:
+            _record_exception(result, f"{label}:{lineno}", exception_kind, reason)
 
 
 def _label(result: CoverageResult) -> str:
@@ -153,9 +269,12 @@ def _paragraph(lines: list[str], idx: int) -> tuple[str, int]:
     return " ".join(filter(None, parts)), idx
 
 
-def _read_rules(root: Path, file_path: Path) -> CoverageResult:
+def _read_rules(
+    root: Path, file_path: Path, as_of: date | None = None, require_ttl: bool = False
+) -> CoverageResult:
     target_resolved = (root / file_path).resolve()
-    result = CoverageResult(file_path=target_resolved, root=root)
+    result = CoverageResult(file_path=target_resolved, root=root, require_ttl=require_ttl)
+    result.as_of = as_of or result.as_of
     target_label = _label(result)
     if not target_resolved.is_file():
         result.errors.append(f"[rule-coverage] Rules file not found: {target_label}")
@@ -229,8 +348,8 @@ def _read_rules(root: Path, file_path: Path) -> CoverageResult:
             idx += 1
             continue
         paragraph, idx = _paragraph(lines, idx)
-        _, gates, prose = _extract_trailing_tags(paragraph)
-        if gates or prose or NORMATIVE_RE.search(INLINE_CODE_RE.sub("", paragraph)):
+        _, gates, exceptions = _extract_trailing_tags(paragraph)
+        if gates or exceptions or NORMATIVE_RE.search(INLINE_CODE_RE.sub("", paragraph)):
             _record_rule(result, target_label, lineno, paragraph, standalone=True)
 
     if not seen_h2:
@@ -318,6 +437,28 @@ def verify_rule_coverage(root: Path, file_path: Path | None = None) -> CoverageR
     return result
 
 
+def _print_census(results: list[CoverageResult]) -> None:
+    """Keep exceptions without a term apart from the ones that a date can end."""
+    if not any(result.total_rules for result in results):
+        return
+    exceptions = [exception for result in results for exception in result.exceptions]
+    count = Counter(exception.state for exception in exceptions)
+    print(
+        f"EXCEPTIONS as of {results[0].as_of}: {count['undated']} undated (legacy), "
+        f"{count['in force']} in force, {count['expired']} expired, {count['unreadable']} unreadable"
+    )
+    dated = [exception for exception in exceptions if exception.last_day]
+    for exception in sorted(dated, key=lambda item: (item.last_day, item.where)):
+        print(f"  - {exception.state} through {exception.last_day}: {exception.where} [{exception.kind}] {exception.reason}")
+
+
+def _as_of(text: str) -> date:
+    try:
+        return parse_iso_date(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _infer_default_root(file_arg: str | None) -> Path:
     if file_arg is not None:
         candidate = Path(file_arg)
@@ -352,6 +493,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="One or more rules files to audit, for example: --files AGENTS.md CLAUDE.md.",
     )
+    parser.add_argument(
+        "--as-of",
+        type=_as_of,
+        default=datetime.now(timezone.utc).date(),
+        metavar="YYYY-MM-DD",
+        help="Judge dated exceptions on this day instead of today (UTC).",
+    )
+    parser.add_argument(
+        "--require-ttl",
+        action="store_true",
+        help="Refuse [prose: ...] exceptions that have no term.",
+    )
     args = parser.parse_args(argv)
 
     if args.file and args.files:
@@ -360,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
 
     targets = args.files or [args.file or "AGENTS.md"]
     root = args.root.resolve() if args.root is not None else _infer_default_root(targets[0])
-    results = [_read_rules(root, Path(target)) for target in targets]
+    results = [_read_rules(root, Path(target), args.as_of, args.require_ttl) for target in targets]
     gaps = _check_claims(results)
     if len(results) == 1:
         results[0].errors.extend(gaps)
@@ -382,6 +535,7 @@ def main(argv: list[str] | None = None) -> int:
         for err in result.errors:
             print(f"  - {err}", file=sys.stderr)
 
+    _print_census(results)
     if gaps:
         print(f"FAIL: {len(gaps)} reverse coverage gap(s) across {len(results)} files", file=sys.stderr)
         for gap in gaps:
